@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>薇拉德州撲克 Texas Hold'em</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span id="mode-badge" class="badge badge-cash">真錢桌</span>
+        <span id="blinds-badge" class="badge badge-dark">盲注 1/2</span>
+      </div>
+      <div class="topbar-right">
+        <span id="wallet-badge" class="badge badge-gold">💰 -- Coin</span>
+        <button id="btn-sound" class="icon-btn" title="音效開關">🔊</button>
+        <button id="btn-logs" class="icon-btn" title="牌局紀錄">📜</button>
+      </div>
+    </header>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <div id="logs-drawer" class="logs-drawer hidden">
+      <div class="logs-header">
+        <span>牌局紀錄</span>
+        <button id="btn-close-logs" class="icon-btn">✕</button>
+      </div>
+      <div id="logs-list" class="logs-list"></div>
+    </div>
+
+    <main class="table-stage">
+      <div class="poker-table">
+        <div class="table-felt">
+          <div id="pot-display" class="pot-pill">底池 0</div>
+
+          <div id="community-cards" class="community-cards"></div>
+
+          <div id="vera-bubble" class="vera-bubble hidden"></div>
+
+          <div id="winner-banner" class="winner-banner hidden"></div>
+        </div>
+
+        <div id="seats-layer" class="seats-layer"></div>
+      </div>
+    </main>
+
+    <footer id="controls" class="controls">
+      <!-- Lobby / Not Seated -->
+      <div id="panel-lobby" class="panel hidden">
+        <div id="stakes-row" class="stakes-row hidden">
+          <span>盲注級別：</span>
+          <button class="pill-btn" data-sb="1" data-bb="2">1/2</button>
+          <button class="pill-btn" data-sb="2" data-bb="5">2/5</button>
+          <button class="pill-btn" data-sb="5" data-bb="10">5/10</button>
+        </div>
+        <div class="buyin-row">
+          <label>買入籌碼：<strong id="buyin-val">40</strong> Coin</label>
+          <input id="buyin-slider" type="range" min="20" max="200" step="1" value="40" />
+        </div>
+        <div class="btn-row">
+          <button id="btn-join-cash" class="btn btn-gold">🪙 買入入座</button>
+          <button id="btn-start-practice" class="btn btn-purple">🤖 單人同薇拉玩 (免費)</button>
+        </div>
+      </div>
+
+      <!-- Waiting / Between Hands (Seated) -->
+      <div id="panel-between" class="panel hidden">
+        <div class="btn-row">
+          <button id="btn-start-hand" class="btn btn-green hidden">▶ 開始下一手</button>
+          <button id="btn-rebuy" class="btn btn-blue hidden">➕ 補碼</button>
+          <button id="btn-reset-practice" class="btn btn-purple hidden">🔄 重領 200 籌碼</button>
+          <button id="btn-switch-cash" class="btn btn-gold hidden">🪙 切回真錢桌</button>
+          <button id="btn-leave" class="btn btn-red">🚪 離座結算</button>
+        </div>
+      </div>
+
+      <!-- My Turn Action Panel -->
+      <div id="panel-action" class="panel hidden">
+        <div class="raise-box">
+          <div class="quick-bets">
+            <button class="pill-btn" data-quick="min">Min</button>
+            <button class="pill-btn" data-quick="half">1/2 池</button>
+            <button class="pill-btn" data-quick="pot">1x 池</button>
+            <button class="pill-btn" data-quick="allin">All-in</button>
+          </div>
+          <div class="slider-row">
+            <input id="raise-slider" type="range" min="2" max="200" step="1" value="4" />
+            <span id="raise-amount-label" class="raise-val">4</span>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="btn-fold" class="btn btn-red">棄牌 Fold</button>
+          <button id="btn-call-check" class="btn btn-blue">過牌 Check</button>
+          <button id="btn-raise" class="btn btn-gold">加注 4</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+COIN_API_URL=https://your-coin-api.example.com
+COIN_API_KEY=your_coin_api_key
+BOT_WALLET_ID=your_bot_wallet_id
+TELEGRAM_TOKEN=your_vera_bot_token
+POKER_SIGNING_SECRET=replace_with_random_32byte_hex_shared_with_vera_bot

@@ -1,0 +1,568 @@
+import { DurableObject } from "cloudflare:workers";
+import type { Env } from "./env";
+import { getCoinBalance, transferCoin } from "./coinClient";
+import {
+  addPracticeBot,
+  applyPlayerAction,
+  countSeatedPlayers,
+  createTableState,
+  handleTurnTimeout,
+  removePracticeBot,
+  seatPlayer,
+  startNewHand,
+  toPublicView,
+} from "./engine/table";
+import type { PlayerActionType, TableState } from "./engine/types";
+import { decideVeraAction, VERA_BOT_ID } from "./engine/veraAi";
+
+interface WsMeta {
+  userId: string;
+  userName: string;
+}
+
+type ClientMsg =
+  | { type: "join_cash"; buyIn: number; seatIndex?: number }
+  | { type: "rebuy"; amount: number }
+  | { type: "leave" }
+  | { type: "start_practice" }
+  | { type: "reset_practice_chips" }
+  | { type: "switch_to_cash" }
+  | { type: "start_hand" }
+  | { type: "next_hand" }
+  | { type: "set_stakes"; smallBlind: number; bigBlind: number }
+  | { type: "action"; action: PlayerActionType; amount?: number }
+  | { type: "ping" };
+
+export class PokerRoom extends DurableObject<Env> {
+  private stateData: TableState | null = null;
+  private nextAlarmReason: "vera" | "timeout" | "next_hand" | null = null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS room_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        state_json TEXT NOT NULL,
+        alarm_reason TEXT
+      );
+      CREATE TABLE IF NOT EXISTS escrow_ledger (
+        user_id TEXT PRIMARY KEY,
+        user_name TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  private getState(roomId = "default"): TableState {
+    if (this.stateData) return this.stateData;
+
+    const row = this.ctx.storage.sql
+      .exec<{ state_json: string; alarm_reason: string | null }>(
+        `SELECT state_json, alarm_reason FROM room_state WHERE id = 1`
+      )
+      .toArray()[0];
+
+    if (row) {
+      this.stateData = JSON.parse(row.state_json) as TableState;
+      this.nextAlarmReason =
+        (row.alarm_reason as "vera" | "timeout" | "next_hand" | null) ?? null;
+      return this.stateData;
+    }
+
+    this.stateData = createTableState(roomId);
+    this.saveState();
+    return this.stateData;
+  }
+
+  private saveState(): void {
+    if (!this.stateData) return;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO room_state (id, state_json, alarm_reason)
+       VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         state_json = excluded.state_json,
+         alarm_reason = excluded.alarm_reason`,
+      JSON.stringify(this.stateData),
+      this.nextAlarmReason
+    );
+  }
+
+  private upsertEscrow(userId: string, userName: string, amount: number): void {
+    if (amount <= 0) {
+      this.ctx.storage.sql.exec(
+        `DELETE FROM escrow_ledger WHERE user_id = ?`,
+        userId
+      );
+      return;
+    }
+    this.ctx.storage.sql.exec(
+      `INSERT INTO escrow_ledger (user_id, user_name, amount, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         user_name = excluded.user_name,
+         amount = excluded.amount,
+         updated_at = excluded.updated_at`,
+      userId,
+      userName,
+      amount,
+      Date.now()
+    );
+  }
+
+  private async scheduleAlarm(): Promise<void> {
+    const state = this.getState();
+    if (
+      state.street !== "waiting" &&
+      state.street !== "showdown" &&
+      state.actionSeat !== null
+    ) {
+      const actor = state.seats[state.actionSeat];
+      if (actor?.userId === VERA_BOT_ID) {
+        this.nextAlarmReason = "vera";
+        this.saveState();
+        await this.ctx.storage.setAlarm(Date.now() + 900);
+        return;
+      }
+      if (state.turnDeadline) {
+        this.nextAlarmReason = "timeout";
+        this.saveState();
+        await this.ctx.storage.setAlarm(state.turnDeadline);
+        return;
+      }
+    }
+
+    if (state.street === "showdown") {
+      this.nextAlarmReason = "next_hand";
+      this.saveState();
+      await this.ctx.storage.setAlarm(Date.now() + 5000);
+      return;
+    }
+
+    this.nextAlarmReason = null;
+    this.saveState();
+    await this.ctx.storage.deleteAlarm();
+  }
+
+  private broadcastState(): void {
+    const state = this.getState();
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment() as WsMeta | null;
+      if (!meta) continue;
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "state",
+            data: toPublicView(state, meta.userId),
+          })
+        );
+      } catch {
+        // Ignore closed socket
+      }
+    }
+  }
+
+  private sendToUser(userId: string, payload: unknown): void {
+    const msg = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment() as WsMeta | null;
+      if (meta?.userId === userId) {
+        try {
+          ws.send(msg);
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }
+
+  private async cashOutSeat(seatIndex: number): Promise<void> {
+    const state = this.getState();
+    const seat = state.seats[seatIndex];
+    if (!seat) return;
+
+    const uid = seat.userId;
+    const uname = seat.name;
+    const stackToReturn = seat.stack;
+
+    if (state.config.mode === "cash" && !seat.isBot && stackToReturn > 0) {
+      const ok = await transferCoin(
+        this.env,
+        this.env.BOT_WALLET_ID,
+        uid,
+        stackToReturn
+      );
+      if (!ok) {
+        this.sendToUser(uid, {
+          type: "error",
+          message: "退還 Coin 至錢包失敗，籌碼已安全保留在託管帳本，請稍後再試",
+        });
+        return;
+      }
+      this.upsertEscrow(uid, uname, 0);
+      const newBal = await getCoinBalance(this.env, uid);
+      this.sendToUser(uid, { type: "balance", balance: newBal });
+      this.sendToUser(uid, {
+        type: "info",
+        message: `已結算並退還 ${stackToReturn} Coin 至你的錢包`,
+      });
+    } else if (state.config.mode === "cash" && !seat.isBot) {
+      this.upsertEscrow(uid, uname, 0);
+    }
+
+    state.seats[seatIndex] = null;
+    state.logs.push(`${uname} 已離座`);
+  }
+
+  private async processPendingLeaves(): Promise<void> {
+    const state = this.getState();
+    for (let i = 0; i < state.seats.length; i++) {
+      const s = state.seats[i];
+      if (s && s.pendingLeave) {
+        await this.cashOutSeat(i);
+      }
+    }
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const roomId = url.searchParams.get("room") || "default";
+    const userId = url.searchParams.get("uid") || "";
+    const userName = url.searchParams.get("uname") || `Player_${userId.slice(-4)}`;
+
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("Expected WebSocket", { status: 426 });
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ userId, userName } satisfies WsMeta);
+
+    const state = this.getState(roomId);
+    const existing = state.seats.find((s) => s?.userId === userId);
+    if (existing) {
+      existing.connected = true;
+      existing.disconnectedAt = null;
+      existing.name = userName;
+      this.saveState();
+    }
+
+    server.send(
+      JSON.stringify({
+        type: "state",
+        data: toPublicView(state, userId),
+      })
+    );
+
+    if (state.config.mode === "cash" && userId) {
+      this.ctx.waitUntil(
+        getCoinBalance(this.env, userId).then((bal) => {
+          try {
+            server.send(JSON.stringify({ type: "balance", balance: bal }));
+          } catch {
+            // Ignore
+          }
+        })
+      );
+    }
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== "string") return;
+    const meta = ws.deserializeAttachment() as WsMeta | null;
+    if (!meta) return;
+
+    let msg: ClientMsg;
+    try {
+      msg = JSON.parse(message) as ClientMsg;
+    } catch {
+      return;
+    }
+
+    if (msg.type === "ping") {
+      ws.send(JSON.stringify({ type: "pong" }));
+      return;
+    }
+
+    const state = this.getState();
+    const { userId, userName } = meta;
+    const photoUrl = `/api/avatar/${encodeURIComponent(userId)}?uname=${encodeURIComponent(userName)}`;
+
+    try {
+      if (msg.type === "join_cash") {
+        if (state.config.mode === "practice") {
+          throw new Error("目前為單人練習模式，請先切換回真錢對戰桌");
+        }
+        const buyIn = Math.floor(msg.buyIn);
+        if (buyIn < state.config.minBuyIn || buyIn > state.config.maxBuyIn) {
+          throw new Error(
+            `買入金額須介於 ${state.config.minBuyIn} ～ ${state.config.maxBuyIn} Coin`
+          );
+        }
+        if (state.seats.some((s) => s?.userId === userId)) {
+          throw new Error("你已經在座位上了");
+        }
+
+        const bal = await getCoinBalance(this.env, userId);
+        if (bal < buyIn) {
+          throw new Error(`餘額不足！你目前餘額為 ${bal} Coin`);
+        }
+
+        const transferred = await transferCoin(
+          this.env,
+          userId,
+          this.env.BOT_WALLET_ID,
+          buyIn
+        );
+        if (!transferred) {
+          throw new Error("Coin 扣款失敗，請確認錢包餘額或稍後再試");
+        }
+
+        removePracticeBot(state);
+        seatPlayer(state, {
+          userId,
+          name: userName,
+          photoUrl,
+          buyIn,
+          seatIndex: msg.seatIndex,
+        });
+        this.upsertEscrow(userId, userName, buyIn);
+
+        const newBal = await getCoinBalance(this.env, userId);
+        this.sendToUser(userId, { type: "balance", balance: newBal });
+
+        if (
+          (state.street === "waiting" || state.street === "showdown") &&
+          countSeatedPlayers(state) >= 2
+        ) {
+          startNewHand(state);
+        }
+      } else if (msg.type === "rebuy") {
+        if (state.config.mode !== "cash") {
+          throw new Error("練習模式請使用免費重置籌碼");
+        }
+        if (state.street !== "waiting" && state.street !== "showdown") {
+          throw new Error("請等這手牌結束後再補碼");
+        }
+        const seat = state.seats.find((s) => s?.userId === userId);
+        if (!seat) throw new Error("你尚未入座");
+
+        const amount = Math.floor(msg.amount);
+        if (amount <= 0 || seat.stack + amount > state.config.maxBuyIn) {
+          throw new Error(`補碼後總籌碼不可超過 ${state.config.maxBuyIn} Coin`);
+        }
+
+        const bal = await getCoinBalance(this.env, userId);
+        if (bal < amount) throw new Error(`餘額不足 (${bal} Coin)`);
+
+        const ok = await transferCoin(
+          this.env,
+          userId,
+          this.env.BOT_WALLET_ID,
+          amount
+        );
+        if (!ok) throw new Error("補碼轉帳失敗");
+
+        seat.stack += amount;
+        seat.sittingOut = false;
+        this.upsertEscrow(userId, userName, seat.stack);
+        const newBal = await getCoinBalance(this.env, userId);
+        this.sendToUser(userId, { type: "balance", balance: newBal });
+        state.logs.push(`${userName} 補碼 ${amount} Coin`);
+      } else if (msg.type === "leave") {
+        const idx = state.seats.findIndex((s) => s?.userId === userId);
+        if (idx !== -1) {
+          const seat = state.seats[idx]!;
+          if (state.street === "waiting" || state.street === "showdown") {
+            await this.cashOutSeat(idx);
+            if (state.config.mode === "practice") {
+              removePracticeBot(state);
+              state.street = "waiting";
+              state.communityCards = [];
+              state.winners = [];
+            }
+          } else {
+            seat.pendingLeave = true;
+            if (state.actionSeat === idx) {
+              applyPlayerAction(state, userId, "fold");
+            } else {
+              seat.folded = true;
+            }
+            if ((state.street as string) === "showdown") {
+              await this.processPendingLeaves();
+            } else {
+              this.sendToUser(userId, {
+                type: "info",
+                message: "已預約離座，本手結束後將自動退還剩餘籌碼",
+              });
+            }
+          }
+        }
+      } else if (msg.type === "start_practice") {
+        const hasRealCashPlayers =
+          state.config.mode === "cash" &&
+          state.seats.some((s) => s !== null && !s.isBot);
+        if (hasRealCashPlayers) {
+          throw new Error("目前真錢桌已有玩家在座，無法直接切換為練習模式");
+        }
+        state.config.mode = "practice";
+        state.seats = Array.from({ length: state.config.maxSeats }, () => null);
+        seatPlayer(state, {
+          userId,
+          name: userName,
+          photoUrl,
+          buyIn: 200,
+        });
+        addPracticeBot(state, 200);
+        startNewHand(state);
+      } else if (msg.type === "reset_practice_chips") {
+        if (state.config.mode !== "practice") {
+          throw new Error("僅限練習模式使用");
+        }
+        if (state.street !== "waiting" && state.street !== "showdown") {
+          throw new Error("請等這手牌結束");
+        }
+        for (const s of state.seats) {
+          if (s) {
+            s.stack = 200;
+            s.sittingOut = false;
+          }
+        }
+        startNewHand(state);
+      } else if (msg.type === "switch_to_cash") {
+        if (state.config.mode !== "practice") return;
+        state.config.mode = "cash";
+        state.seats = Array.from({ length: state.config.maxSeats }, () => null);
+        state.street = "waiting";
+        state.communityCards = [];
+        state.winners = [];
+        state.pot = 0;
+        state.logs = ["已切換回真錢對戰桌，請選擇買入金額入座！"];
+      } else if (msg.type === "set_stakes") {
+        if (state.street !== "waiting" || countSeatedPlayers(state) > 0) {
+          throw new Error("僅限空桌等待時調整盲注級別");
+        }
+        const sb = Math.floor(msg.smallBlind);
+        const bb = Math.floor(msg.bigBlind);
+        if (sb <= 0 || bb < sb * 2) {
+          throw new Error("無效的盲注設定");
+        }
+        state.config.smallBlind = sb;
+        state.config.bigBlind = bb;
+        state.config.minBuyIn = bb * 10;
+        state.config.maxBuyIn = bb * 100;
+        state.minRaiseIncrement = bb;
+        state.logs.push(`盲注已調整為 ${sb}/${bb} Coin（買入 ${bb * 10}～${bb * 100}）`);
+      } else if (msg.type === "start_hand" || msg.type === "next_hand") {
+        if (state.street !== "waiting" && state.street !== "showdown") {
+          throw new Error("牌局尚在進行中");
+        }
+        await this.processPendingLeaves();
+        const started = startNewHand(state);
+        if (!started) {
+          throw new Error("至少需要 2 位有籌碼的玩家才能開局");
+        }
+      } else if (msg.type === "action") {
+        applyPlayerAction(state, userId, msg.action, msg.amount);
+        if (state.street === "showdown") {
+          await this.processPendingLeaves();
+        }
+      }
+
+      this.saveState();
+      this.broadcastState();
+      await this.scheduleAlarm();
+    } catch (err: any) {
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          message: err?.message || "操作失敗",
+        })
+      );
+    }
+  }
+
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    const meta = ws.deserializeAttachment() as WsMeta | null;
+    if (!meta) return;
+
+    const state = this.getState();
+    const stillConnected = this.ctx.getWebSockets().some((client) => {
+      if (client === ws) return false;
+      const m = client.deserializeAttachment() as WsMeta | null;
+      return m?.userId === meta.userId;
+    });
+
+    if (!stillConnected) {
+      const seat = state.seats.find((s) => s?.userId === meta.userId);
+      if (seat) {
+        seat.connected = false;
+        seat.disconnectedAt = Date.now();
+        this.saveState();
+        this.broadcastState();
+      }
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const state = this.getState();
+    const reason = this.nextAlarmReason;
+
+    if (reason === "vera") {
+      if (
+        state.street !== "waiting" &&
+        state.street !== "showdown" &&
+        state.actionSeat !== null &&
+        state.seats[state.actionSeat]?.userId === VERA_BOT_ID
+      ) {
+        const decision = decideVeraAction(state);
+        applyPlayerAction(
+          state,
+          VERA_BOT_ID,
+          decision.action,
+          decision.raiseTo,
+          Date.now(),
+          decision.quote
+        );
+      }
+    } else if (reason === "timeout") {
+      handleTurnTimeout(state, Date.now());
+      if (state.street === "showdown") {
+        await this.processPendingLeaves();
+      }
+    } else if (reason === "next_hand") {
+      if (state.street === "showdown") {
+        await this.processPendingLeaves();
+
+        // Auto cash-out disconnected players sitting at table > 90s between hands
+        const now = Date.now();
+        for (let i = 0; i < state.seats.length; i++) {
+          const s = state.seats[i];
+          if (
+            s &&
+            !s.isBot &&
+            !s.connected &&
+            s.disconnectedAt &&
+            now - s.disconnectedAt > 90_000
+          ) {
+            await this.cashOutSeat(i);
+          }
+        }
+
+        if (countSeatedPlayers(state) >= 2) {
+          startNewHand(state);
+        } else {
+          state.street = "waiting";
+        }
+      }
+    }
+
+    this.saveState();
+    this.broadcastState();
+    await this.scheduleAlarm();
+  }
+}

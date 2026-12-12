@@ -272,13 +272,18 @@
     // Seats (rotate so mySeatIndex is at pos-0)
     const maxSeats = state.config.maxSeats || 6;
     const baseSeat = state.mySeatIndex !== null ? state.mySeatIndex : 0;
+    const isMobile = window.innerWidth <= 640;
     let seatsHtml = "";
+    let mobileOppHtml = "";
+    let mobileMeHtml = "";
 
     for (let i = 0; i < maxSeats; i++) {
       const visualPos = (i - baseSeat + maxSeats) % maxSeats;
       const p = state.seats[i];
       if (!p) {
-        seatsHtml += `<div class="seat-pod empty pos-${visualPos}">＋ 空位 ${i + 1}</div>`;
+        if (!isMobile) {
+          seatsHtml += `<div class="seat-pod empty pos-${visualPos}">＋ 空位 ${i + 1}</div>`;
+        }
         continue;
       }
 
@@ -292,10 +297,21 @@
         if (state.bbSeat === i) roles.push(`<span class="role-chip role-BB">BB</span>`);
       }
 
-      const cardVariant = isMe ? "mine" : "mini";
-      const cardsHtml = (p.holeCards || [])
-        .map((c) => formatCard(isMe && peekHidden ? "hidden" : c, cardVariant, winningCards.has(c)))
-        .join("");
+      // Opponents do NOT show card backs during play; only reveal cards at showdown when not folded
+      const shouldShowOpponentCards =
+        state.street === "showdown" &&
+        !p.folded &&
+        (p.holeCards || []).some((c) => c !== "hidden");
+
+      const cardsHtml = isMe
+        ? (p.holeCards || [])
+            .map((c) => formatCard(peekHidden ? "hidden" : c, "mine", winningCards.has(c)))
+            .join("")
+        : shouldShowOpponentCards
+        ? (p.holeCards || [])
+            .map((c) => formatCard(c, "mini", winningCards.has(c)))
+            .join("")
+        : "";
 
       const avatarSrc = p.isBot ? "/vera-avatar.jpg" : p.photoUrl;
 
@@ -318,7 +334,7 @@
       }
 
       if (isMe) {
-        seatsHtml += `
+        const pod = `
           <div id="my-seat-pod" class="seat-pod pos-${visualPos} is-me ${
           isTurn ? "active-turn" : ""
         } ${p.folded ? "folded" : ""}">
@@ -340,8 +356,10 @@
             ${timerHtml}
           </div>
         `;
+        seatsHtml += pod;
+        mobileMeHtml = pod;
       } else {
-        seatsHtml += `
+        const pod = `
           <div class="seat-pod pos-${visualPos} ${isTurn ? "active-turn" : ""} ${
           p.folded ? "folded" : ""
         }">
@@ -357,14 +375,22 @@
               ${p.betThisStreet > 0 ? `<span class="bet-chip">注 ${p.betThisStreet}</span>` : ""}
               ${actionTagHtml}
             </div>
-            <div class="seat-cards">${cardsHtml}</div>
+            ${cardsHtml ? `<div class="seat-cards">${cardsHtml}</div>` : ""}
             ${timerHtml}
           </div>
         `;
+        seatsHtml += pod;
+        mobileOppHtml += pod;
       }
     }
 
-    $("seats-layer").innerHTML = seatsHtml;
+    if (isMobile) {
+      $("seats-layer").innerHTML =
+        (mobileOppHtml ? `<div class="mobile-opponents-row">${mobileOppHtml}</div>` : "") +
+        mobileMeHtml;
+    } else {
+      $("seats-layer").innerHTML = seatsHtml;
+    }
     if ($("my-seat-pod")) {
       $("my-seat-pod").onclick = () => {
         peekHidden = !peekHidden;
@@ -410,10 +436,11 @@
       return;
     }
 
-    if (state.myHandName) {
+    if (state.myHandName || isPractice) {
       $("my-hand-bar").classList.remove("hidden");
-      $("my-hand-text").textContent = state.myHandName;
+      $("my-hand-text").textContent = state.myHandName || "等待開局";
     }
+    $("btn-stop-practice-turn").classList.toggle("hidden", !isPractice);
 
     const mySeat = state.seats[state.mySeatIndex];
     const isMyTurn =
@@ -423,7 +450,6 @@
 
     if (isMyTurn && mySeat) {
       $("panel-action").classList.remove("hidden");
-      $("btn-stop-practice-turn").classList.toggle("hidden", !isPractice);
 
       const toCall = Math.max(0, state.currentBet - mySeat.betThisStreet);
       const maxTotal = mySeat.betThisStreet + mySeat.stack;
@@ -602,6 +628,10 @@
       }
     }
   }, 500);
+
+  window.addEventListener("resize", () => {
+    if (latestState) render(latestState);
+  });
 
   connect();
 })();

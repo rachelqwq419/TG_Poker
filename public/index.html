@@ -179,10 +179,13 @@
     <footer id="controls" class="controls">
       <div id="my-hand-bar" class="my-hand-bar hidden">
         <div class="my-hand-left">
-          <span class="hand-label">你的目前牌型</span>
+          <span class="hand-label">目前牌型</span>
           <span id="my-hand-text" class="hand-value">--</span>
         </div>
-        <span class="peek-hint">點擊自己頭像可遮蔽／顯示底牌</span>
+        <div class="my-hand-right">
+          <span class="peek-hint">點擊自己頭像可遮蔽／顯示底牌</span>
+          <button id="btn-stop-practice-turn" class="btn-mini-stop hidden">⏹ 中止練習</button>
+        </div>
       </div>
 
       <!-- 觀戰模式 / 未入座 -->
@@ -240,7 +243,6 @@
           <button id="btn-fold" class="btn btn-red">棄牌 Fold</button>
           <button id="btn-call-check" class="btn btn-blue">過牌 Check</button>
           <button id="btn-raise" class="btn btn-gold">加注 4</button>
-          <button id="btn-stop-practice-turn" class="btn btn-slate btn-compact hidden">⏹ 中止練習</button>
         </div>
       </div>
     </footer>

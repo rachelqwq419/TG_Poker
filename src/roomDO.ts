@@ -25,6 +25,7 @@ type ClientMsg =
   | { type: "rebuy"; amount: number }
   | { type: "leave" }
   | { type: "start_practice" }
+  | { type: "stop_practice" }
   | { type: "reset_practice_chips" }
   | { type: "switch_to_cash" }
   | { type: "start_hand" }
@@ -121,7 +122,7 @@ export class PokerRoom extends DurableObject<Env> {
       if (actor?.userId === VERA_BOT_ID) {
         this.nextAlarmReason = "vera";
         this.saveState();
-        await this.ctx.storage.setAlarm(Date.now() + 900);
+        await this.ctx.storage.setAlarm(Date.now() + 1200);
         return;
       }
       if (state.turnDeadline) {
@@ -433,15 +434,19 @@ export class PokerRoom extends DurableObject<Env> {
           }
         }
         startNewHand(state);
-      } else if (msg.type === "switch_to_cash") {
+      } else if (msg.type === "stop_practice" || msg.type === "switch_to_cash") {
         if (state.config.mode !== "practice") return;
         state.config.mode = "cash";
         state.seats = Array.from({ length: state.config.maxSeats }, () => null);
         state.street = "waiting";
+        state.actionSeat = null;
+        state.turnDeadline = null;
         state.communityCards = [];
         state.winners = [];
+        state.veraQuote = null;
         state.pot = 0;
-        state.logs = ["已切換回真錢對戰桌，請選擇買入金額入座！"];
+        state.lastEventText = "已結束單人練習，回到觀戰大廳";
+        state.logs = ["已結束單人練習並切換回真錢對戰桌，請選擇買入金額入座！"];
       } else if (msg.type === "set_stakes") {
         if (state.street !== "waiting" || countSeatedPlayers(state) > 0) {
           throw new Error("僅限空桌等待時調整盲注級別");

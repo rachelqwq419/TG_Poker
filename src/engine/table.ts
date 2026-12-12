@@ -1,4 +1,4 @@
-import { createShuffledDeck } from "./cards";
+import { createShuffledDeck, evaluateBestHand } from "./cards";
 import { distributePots } from "./pot";
 import type {
   PlayerActionType,
@@ -44,6 +44,7 @@ export function createTableState(
     winners: [],
     logs: ["牌桌已建立，等待玩家入座！"],
     veraQuote: null,
+    lastEventText: "牌桌已建立，等待玩家入座！",
   };
 }
 
@@ -247,6 +248,7 @@ export function startNewHand(state: TableState, nowMs = Date.now()): boolean {
   }
 
   state.street = "preflop";
+  state.lastEventText = `第 ${state.handNumber} 手開始，請留意行動順序`;
   pushLog(
     state,
     `--- 第 ${state.handNumber} 手開始 (盲注 ${state.config.smallBlind}/${state.config.bigBlind}) ---`
@@ -396,6 +398,7 @@ export function applyPlayerAction(
     actor.folded = true;
     actor.actedThisStreet = true;
     actor.lastActionText = "棄牌";
+    state.lastEventText = `${actor.name} 選擇了 棄牌`;
     pushLog(state, `${actor.name} 棄牌`);
   } else if (action === "check") {
     if (toCall > 0) {
@@ -403,6 +406,7 @@ export function applyPlayerAction(
     }
     actor.actedThisStreet = true;
     actor.lastActionText = "過牌";
+    state.lastEventText = `${actor.name} 選擇了 過牌`;
     pushLog(state, `${actor.name} 過牌`);
   } else if (action === "call") {
     const pay = Math.min(actor.stack, toCall);
@@ -414,9 +418,11 @@ export function applyPlayerAction(
     if (actor.stack === 0) {
       actor.allIn = true;
       actor.lastActionText = `All-in ${actor.betThisStreet}`;
+      state.lastEventText = `${actor.name} 跟注 All-in (${actor.betThisStreet})`;
       pushLog(state, `${actor.name} 跟注 All-in (${actor.betThisStreet})`);
     } else {
       actor.lastActionText = pay === 0 ? "過牌" : `跟注 ${pay}`;
+      state.lastEventText = pay === 0 ? `${actor.name} 選擇了 過牌` : `${actor.name} 跟注 ${pay}`;
       pushLog(state, `${actor.name} 跟注 ${pay}`);
     }
   } else if (action === "allin" || action === "raise") {
@@ -472,6 +478,7 @@ export function applyPlayerAction(
       : state.currentBet === targetTotal && toCall === 0
       ? `下注 ${targetTotal}`
       : `加注至 ${targetTotal}`;
+    state.lastEventText = `${actor.name} ${actor.lastActionText}`;
     pushLog(state, `${actor.name} ${actor.lastActionText}`);
   }
 
@@ -557,6 +564,20 @@ export function toPublicView(
     };
   });
 
+  let myHandName: string | null = null;
+  if (mySeatIndex !== null) {
+    const me = state.seats[mySeatIndex];
+    if (me && !me.folded && me.holeCards.length === 2) {
+      if (state.communityCards.length >= 3) {
+        myHandName = evaluateBestHand([...me.holeCards, ...state.communityCards]).categoryName;
+      } else if (me.holeCards[0][0] === me.holeCards[1][0]) {
+        myHandName = "口袋對子";
+      } else {
+        myHandName = "高牌（等待翻牌）";
+      }
+    }
+  }
+
   return {
     roomId: state.roomId,
     handNumber: state.handNumber,
@@ -578,6 +599,8 @@ export function toPublicView(
     winners: state.winners,
     logs: state.logs,
     veraQuote: state.veraQuote,
+    lastEventText: state.lastEventText ?? null,
+    myHandName,
     mySeatIndex,
   };
 }

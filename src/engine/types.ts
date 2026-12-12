@@ -91,6 +91,7 @@ export interface TableState {
   winners: HandWinnerInfo[];
   logs: string[];
   veraQuote: string | null;
+  lastEventText?: string | null;
 }
 
 export interface PublicPlayerView {
@@ -128,5 +129,7 @@ export interface PublicTableView {
   winners: HandWinnerInfo[];
   logs: string[];
   veraQuote: string | null;
+  lastEventText: string | null;
+  myHandName: string | null;
   mySeatIndex: number | null;
 }

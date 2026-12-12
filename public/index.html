@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>薇拉德州撲克 Texas Hold'em</title>
+  <title>薇拉的德州撲克 Texas Hold'em</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -11,18 +11,27 @@
   <div id="app">
     <header class="topbar">
       <div class="topbar-left">
-        <span id="mode-badge" class="badge badge-cash">真錢桌</span>
+        <span id="mode-badge" class="badge badge-cash">真錢對戰</span>
         <span id="blinds-badge" class="badge badge-dark">盲注 1/2</span>
       </div>
       <div class="topbar-right">
+        <button id="btn-rules" class="nav-pill-btn">📖 規則</button>
+        <button id="btn-hands" class="nav-pill-btn">🃏 牌型</button>
         <span id="wallet-badge" class="badge badge-gold">💰 -- Coin</span>
         <button id="btn-sound" class="icon-btn" title="音效開關">🔊</button>
         <button id="btn-logs" class="icon-btn" title="牌局紀錄">📜</button>
       </div>
     </header>
 
+    <!-- 即時狀態與等待提示列 -->
+    <div id="status-banner" class="status-banner">
+      <div id="status-main" class="status-main">🔄 正在連線至牌桌...</div>
+      <div id="status-sub" class="status-sub">請稍候</div>
+    </div>
+
     <div id="toast" class="toast hidden"></div>
 
+    <!-- 牌局紀錄抽屜 -->
     <div id="logs-drawer" class="logs-drawer hidden">
       <div class="logs-header">
         <span>牌局紀錄</span>
@@ -31,15 +40,111 @@
       <div id="logs-list" class="logs-list"></div>
     </div>
 
+    <!-- 遊戲規則彈窗 -->
+    <div id="modal-rules" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>📖 德州撲克基本規則</h3>
+          <button class="icon-btn modal-close" data-close="modal-rules">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="rule-block">
+            <h4>1. 遊戲流程（4 輪下注）</h4>
+            <p>• <strong>翻前 (Preflop)</strong>：莊家順時針下兩位繳交小盲 (SB) 與大盲 (BB)，每位玩家發 <strong>2 張私密底牌</strong>。</p>
+            <p>• <strong>翻牌 (Flop)</strong>：桌面發出 <strong>3 張公共牌</strong>。</p>
+            <p>• <strong>轉牌 (Turn)</strong>：桌面發出第 <strong>4 張公共牌</strong>。</p>
+            <p>• <strong>河牌 (River)</strong>：桌面發出第 <strong>5 張公共牌</strong>，之後進行<strong>攤牌比大小</strong>。</p>
+          </div>
+          <div class="rule-block">
+            <h4>2. 行動選項</h4>
+            <p>• <strong>過牌 (Check)</strong>：目前無人加注時，不額外下注直接過牌。</p>
+            <p>• <strong>跟注 (Call)</strong>：投入與目前最高下注相同的籌碼。</p>
+            <p>• <strong>加注 (Raise)</strong>：提高下注額（需大於等於最小加注額）。</p>
+            <p>• <strong>全下 (All-in)</strong>：投入手中所有剩餘籌碼。</p>
+            <p>• <strong>棄牌 (Fold)</strong>：放棄本手牌與底池，保留剩餘籌碼。</p>
+          </div>
+          <div class="rule-block">
+            <h4>3. 群組 Coin 與 0% 抽水說明</h4>
+            <p>• <strong>真錢對戰</strong>：入座時一次買入籌碼託管，局內自由加注，<strong>0% 抽水</strong>，離座立即退還剩餘 Coin。</p>
+            <p>• <strong>薇拉練習場</strong>：純虛擬籌碼單人練習，不會扣除任何真實 Coin。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 牌型大小對照表彈窗 -->
+    <div id="modal-hands" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>🃏 牌型大小一覽（由大到小）</h3>
+          <button class="icon-btn modal-close" data-close="modal-hands">✕</button>
+        </div>
+        <div class="modal-body hand-rank-list">
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">1</span> <strong>皇家同花順</strong> <small>Royal Flush</small></div>
+            <div class="hr-desc">同花色 A-K-Q-J-10（最大牌型）</div>
+            <div class="hr-cards">♠A ♠K ♠Q ♠J ♠10</div>
+          </div>
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">2</span> <strong>同花順</strong> <small>Straight Flush</small></div>
+            <div class="hr-desc">五張同花色且點數相連</div>
+            <div class="hr-cards red">♥9 ♥8 ♥7 ♥6 ♥5</div>
+          </div>
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">3</span> <strong>四條（鐵支）</strong> <small>Four of a Kind</small></div>
+            <div class="hr-desc">四張相同點數的牌 ＋ 任意一張牌</div>
+            <div class="hr-cards">♠A ♥A ♦A ♣A ♠K</div>
+          </div>
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">4</span> <strong>葫蘆（滿堂紅）</strong> <small>Full House</small></div>
+            <div class="hr-desc">三張相同點數 ＋ 一對</div>
+            <div class="hr-cards">♠K ♥K ♦K ♠Q ♥Q</div>
+          </div>
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">5</span> <strong>同花</strong> <small>Flush</small></div>
+            <div class="hr-desc">五張相同花色（點數不需相連）</div>
+            <div class="hr-cards red">♦A ♦J ♦8 ♦6 ♦3</div>
+          </div>
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">6</span> <strong>順子</strong> <small>Straight</small></div>
+            <div class="hr-desc">五張點數相連（不同花色，A-2-3-4-5 亦可）</div>
+            <div class="hr-cards">♠10 ♥9 ♦8 ♣7 ♠6</div>
+          </div>
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">7</span> <strong>三條</strong> <small>Three of a Kind</small></div>
+            <div class="hr-desc">三張相同點數的牌</div>
+            <div class="hr-cards">♠J ♥J ♦J ♠9 ♣4</div>
+          </div>
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">8</span> <strong>兩對</strong> <small>Two Pair</small></div>
+            <div class="hr-desc">兩組不同的對子 ＋ 一張單牌</div>
+            <div class="hr-cards">♠K ♥K ♦8 ♣8 ♠A</div>
+          </div>
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">9</span> <strong>一對</strong> <small>One Pair</small></div>
+            <div class="hr-desc">兩張相同點數的牌</div>
+            <div class="hr-cards">♠A ♥A ♦Q ♣7 ♠3</div>
+          </div>
+          <div class="hand-rank-item">
+            <div class="hr-title"><span class="hr-num">10</span> <strong>高牌</strong> <small>High Card</small></div>
+            <div class="hr-desc">未組成以上任何牌型，比最大單張點數</div>
+            <div class="hr-cards">♠A ♥J ♦9 ♣5 ♠2</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <main class="table-stage">
       <div class="poker-table">
         <div class="table-felt">
-          <div id="pot-display" class="pot-pill">底池 0</div>
+          <div class="table-center-top">
+            <span id="street-pill" class="street-pill">等待開局</span>
+            <span id="pot-display" class="pot-pill">總底池 0</span>
+          </div>
 
           <div id="community-cards" class="community-cards"></div>
 
           <div id="vera-bubble" class="vera-bubble hidden"></div>
-
           <div id="winner-banner" class="winner-banner hidden"></div>
         </div>
 
@@ -48,42 +153,56 @@
     </main>
 
     <footer id="controls" class="controls">
-      <!-- Lobby / Not Seated -->
-      <div id="panel-lobby" class="panel hidden">
-        <div id="stakes-row" class="stakes-row hidden">
-          <span>盲注級別：</span>
-          <button class="pill-btn" data-sb="1" data-bb="2">1/2</button>
-          <button class="pill-btn" data-sb="2" data-bb="5">2/5</button>
-          <button class="pill-btn" data-sb="5" data-bb="10">5/10</button>
+      <!-- 目前自己牌型提示 -->
+      <div id="my-hand-bar" class="my-hand-bar hidden">
+        <span id="my-hand-text">目前牌型：--</span>
+        <span class="peek-hint">（點擊自己頭像可遮蔽/顯示底牌）</span>
+      </div>
+
+      <!-- 觀戰中 / 未入座控制區 -->
+      <div id="panel-spectate" class="panel hidden">
+        <div class="spectate-bar">
+          <span>👀 目前為<strong>觀戰模式</strong>，可隨時觀看牌局或選擇入座</span>
+          <button id="btn-toggle-join" class="btn btn-gold btn-compact">🪑 我要入座 / 練習</button>
         </div>
-        <div class="buyin-row">
-          <label>買入籌碼：<strong id="buyin-val">40</strong> Coin</label>
-          <input id="buyin-slider" type="range" min="20" max="200" step="1" value="40" />
-        </div>
-        <div class="btn-row">
-          <button id="btn-join-cash" class="btn btn-gold">🪙 買入入座</button>
-          <button id="btn-start-practice" class="btn btn-purple">🤖 單人同薇拉玩 (免費)</button>
+
+        <div id="join-drawer" class="join-drawer hidden">
+          <div id="stakes-row" class="stakes-row hidden">
+            <span>盲注級別：</span>
+            <button class="pill-btn" data-sb="1" data-bb="2">1/2</button>
+            <button class="pill-btn" data-sb="2" data-bb="5">2/5</button>
+            <button class="pill-btn" data-sb="5" data-bb="10">5/10</button>
+          </div>
+          <div class="buyin-row">
+            <label>帶入籌碼：<strong id="buyin-val">40</strong> Coin</label>
+            <input id="buyin-slider" type="range" min="20" max="200" step="1" value="40" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-join-cash" class="btn btn-gold">🪙 買入入座</button>
+            <button id="btn-start-practice" class="btn btn-purple">🤖 單人同薇拉練習 (免費)</button>
+            <button id="btn-collapse-join" class="btn btn-slate btn-compact">繼續觀戰</button>
+          </div>
         </div>
       </div>
 
-      <!-- Waiting / Between Hands (Seated) -->
+      <!-- 已入座：非自己回合 / 局間控制區 -->
       <div id="panel-between" class="panel hidden">
         <div class="btn-row">
           <button id="btn-start-hand" class="btn btn-green hidden">▶ 開始下一手</button>
-          <button id="btn-rebuy" class="btn btn-blue hidden">➕ 補碼</button>
+          <button id="btn-rebuy" class="btn btn-blue hidden">➕ 補充籌碼</button>
           <button id="btn-reset-practice" class="btn btn-purple hidden">🔄 重領 200 籌碼</button>
-          <button id="btn-switch-cash" class="btn btn-gold hidden">🪙 切回真錢桌</button>
-          <button id="btn-leave" class="btn btn-red">🚪 離座結算</button>
+          <button id="btn-stop-practice" class="btn btn-red hidden">⏹ 即時中止練習</button>
+          <button id="btn-leave" class="btn btn-red hidden">🚪 離座結算</button>
         </div>
       </div>
 
-      <!-- My Turn Action Panel -->
+      <!-- 輪到自己行動：下注控制區 -->
       <div id="panel-action" class="panel hidden">
         <div class="raise-box">
           <div class="quick-bets">
-            <button class="pill-btn" data-quick="min">Min</button>
-            <button class="pill-btn" data-quick="half">1/2 池</button>
-            <button class="pill-btn" data-quick="pot">1x 池</button>
+            <button class="pill-btn" data-quick="min">最小加注</button>
+            <button class="pill-btn" data-quick="half">1/2 底池</button>
+            <button class="pill-btn" data-quick="pot">1x 底池</button>
             <button class="pill-btn" data-quick="allin">All-in</button>
           </div>
           <div class="slider-row">
@@ -95,6 +214,7 @@
           <button id="btn-fold" class="btn btn-red">棄牌 Fold</button>
           <button id="btn-call-check" class="btn btn-blue">過牌 Check</button>
           <button id="btn-raise" class="btn btn-gold">加注 4</button>
+          <button id="btn-stop-practice-turn" class="btn btn-slate btn-compact hidden">⏹ 中止練習</button>
         </div>
       </div>
     </footer>

@@ -18,8 +18,18 @@
   let soundEnabled = true;
   let peekHidden = false;
   let lastTurnSeat = null;
+  let joinDrawerOpen = false;
 
   const $ = (id) => document.getElementById(id);
+
+  const STREET_NAMES = {
+    waiting: "等待開局",
+    preflop: "翻前輪 (Preflop)",
+    flop: "翻牌圈 (Flop)",
+    turn: "轉牌圈 (Turn)",
+    river: "河牌圈 (River)",
+    showdown: "攤牌結算 (Showdown)",
+  };
 
   // Audio feedback
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -67,7 +77,7 @@
 
   function send(payload) {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      showToast("連線中，請稍候...");
+      showToast("正在連線至伺服器，請稍候...");
       return;
     }
     ws.send(JSON.stringify(payload));
@@ -103,12 +113,62 @@
     };
   }
 
+  function updateStatusBanner(state) {
+    const banner = $("status-banner");
+    const mainEl = $("status-main");
+    const subEl = $("status-sub");
+    const isSeated = state.mySeatIndex !== null;
+
+    banner.classList.remove("my-turn");
+
+    if (state.street === "waiting") {
+      const count = state.seats.filter((s) => s !== null && s.stack > 0).length;
+      mainEl.textContent =
+        count < 2
+          ? "⏳ 等待玩家入座中（至少需要 2 位玩家即可開局）"
+          : "✅ 玩家已就緒，隨時可以開始發牌！";
+      subEl.textContent = state.lastEventText || "觀戰者可點擊下方「我要入座」加入牌桌";
+      return;
+    }
+
+    if (state.street === "showdown") {
+      mainEl.textContent = "🏁 本手結算完成！5 秒後將自動開始下一手";
+      subEl.textContent = state.lastEventText || "可點擊「離座結算」或「即時中止練習」";
+      return;
+    }
+
+    const actor = state.actionSeat !== null ? state.seats[state.actionSeat] : null;
+    const remainSec = state.turnDeadline
+      ? Math.max(0, Math.ceil((state.turnDeadline - Date.now()) / 1000))
+      : 0;
+
+    if (actor && state.actionSeat === state.mySeatIndex) {
+      banner.classList.add("my-turn");
+      const toCall = Math.max(0, state.currentBet - actor.betThisStreet);
+      const hint =
+        toCall === 0 ? "目前可選擇 過牌 或 加注" : `目前需跟注 ${toCall}，或選擇 加注 / 棄牌`;
+      mainEl.textContent = `🎯 輪到你行動！${hint}（剩餘 ${remainSec} 秒）`;
+    } else if (actor) {
+      const prefix = isSeated ? "⏳ 正在等待" : "👀 觀戰中：目前等待";
+      mainEl.textContent = `${prefix} ${actor.name} 思考行動中...（剩餘 ${remainSec} 秒）`;
+    } else {
+      mainEl.textContent = `🃏 目前階段：${STREET_NAMES[state.street] || state.street}`;
+    }
+
+    subEl.textContent = state.lastEventText
+      ? `最新動態：${state.lastEventText}`
+      : `目前階段：${STREET_NAMES[state.street] || state.street}`;
+  }
+
   function render(state) {
     const isPractice = state.config.mode === "practice";
-    $("mode-badge").textContent = isPractice ? "🤖 薇拉練習場 (免費)" : "真錢桌";
+    $("mode-badge").textContent = isPractice ? "🤖 薇拉練習場 (免費)" : "真錢對戰";
     $("mode-badge").className = `badge ${isPractice ? "badge-practice" : "badge-cash"}`;
     $("blinds-badge").textContent = `盲注 ${state.config.smallBlind}/${state.config.bigBlind}`;
-    $("pot-display").textContent = `底池 ${state.pot}`;
+    $("street-pill").textContent = STREET_NAMES[state.street] || state.street;
+    $("pot-display").textContent = `總底池 ${state.pot}`;
+
+    updateStatusBanner(state);
 
     // Logs
     $("logs-list").innerHTML = state.logs
@@ -138,7 +198,7 @@
     // Winner banner
     if (state.street === "showdown" && state.winners?.length) {
       $("winner-banner").innerHTML = state.winners
-        .map((w) => `🏆 ${escapeHtml(w.name)} +${w.amount} (${escapeHtml(w.handName)})`)
+        .map((w) => `🏆 ${escapeHtml(w.name)} +${w.amount}（${escapeHtml(w.handName)}）`)
         .join("<br/>");
       $("winner-banner").classList.remove("hidden");
     } else {
@@ -159,7 +219,8 @@
       }
 
       const isMe = p.userId === uid;
-      const isTurn = state.actionSeat === i && state.street !== "showdown" && state.street !== "waiting";
+      const isTurn =
+        state.actionSeat === i && state.street !== "showdown" && state.street !== "waiting";
       const roles = [];
       if (state.handNumber > 0) {
         if (state.dealerSeat === i) roles.push(`<span class="role-chip role-D">D</span>`);
@@ -183,9 +244,9 @@
       }
 
       seatsHtml += `
-        <div class="seat-pod pos-${visualPos} ${isTurn ? "active-turn" : ""} ${p.folded ? "folded" : ""}" ${
-        isMe ? 'id="my-seat-pod"' : ""
-      }>
+        <div class="seat-pod pos-${visualPos} ${isTurn ? "active-turn" : ""} ${
+        p.folded ? "folded" : ""
+      }" ${isMe ? 'id="my-seat-pod"' : ""}>
           <div class="seat-top">
             <img class="avatar" src="${avatarSrc}" alt="" />
             <div class="seat-meta">
@@ -213,7 +274,11 @@
     }
 
     // Sound alert when it becomes my turn
-    if (state.actionSeat !== null && state.actionSeat === state.mySeatIndex && lastTurnSeat !== state.actionSeat) {
+    if (
+      state.actionSeat !== null &&
+      state.actionSeat === state.mySeatIndex &&
+      lastTurnSeat !== state.actionSeat
+    ) {
       playTone(660, 0.12, "triangle");
     }
     lastTurnSeat = state.actionSeat;
@@ -222,15 +287,18 @@
   }
 
   function renderControls(state) {
-    $("panel-lobby").classList.add("hidden");
+    $("panel-spectate").classList.add("hidden");
     $("panel-between").classList.add("hidden");
     $("panel-action").classList.add("hidden");
+    $("my-hand-bar").classList.add("hidden");
 
     const isSeated = state.mySeatIndex !== null;
     const isPractice = state.config.mode === "practice";
 
     if (!isSeated) {
-      $("panel-lobby").classList.remove("hidden");
+      $("panel-spectate").classList.remove("hidden");
+      $("join-drawer").classList.toggle("hidden", !joinDrawerOpen);
+
       const anySeated = state.seats.some((s) => s !== null);
       $("stakes-row").classList.toggle("hidden", anySeated || isPractice);
       $("btn-start-practice").classList.toggle("hidden", anySeated && !isPractice);
@@ -244,6 +312,11 @@
       return;
     }
 
+    if (state.myHandName) {
+      $("my-hand-bar").classList.remove("hidden");
+      $("my-hand-text").textContent = `你的目前牌型：${state.myHandName}`;
+    }
+
     const mySeat = state.seats[state.mySeatIndex];
     const isMyTurn =
       state.actionSeat === state.mySeatIndex &&
@@ -252,6 +325,8 @@
 
     if (isMyTurn && mySeat) {
       $("panel-action").classList.remove("hidden");
+      $("btn-stop-practice-turn").classList.toggle("hidden", !isPractice);
+
       const toCall = Math.max(0, state.currentBet - mySeat.betThisStreet);
       const maxTotal = mySeat.betThisStreet + mySeat.stack;
       const minRaiseTo = Math.min(maxTotal, state.minRaiseTo);
@@ -288,7 +363,8 @@
       !(isBetween && !isPractice && mySeat && mySeat.stack < state.config.maxBuyIn)
     );
     $("btn-reset-practice").classList.toggle("hidden", !(isBetween && isPractice));
-    $("btn-switch-cash").classList.toggle("hidden", !isPractice);
+    $("btn-stop-practice").classList.toggle("hidden", !isPractice);
+    $("btn-leave").classList.toggle("hidden", isPractice);
   }
 
   function escapeHtml(str) {
@@ -298,6 +374,28 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
   }
+
+  // Spectator drawer toggles
+  $("btn-toggle-join").onclick = () => {
+    joinDrawerOpen = !joinDrawerOpen;
+    if (latestState) renderControls(latestState);
+  };
+  $("btn-collapse-join").onclick = () => {
+    joinDrawerOpen = false;
+    if (latestState) renderControls(latestState);
+  };
+
+  // Modals (Rules & Hand Rankings)
+  $("btn-rules").onclick = () => $("modal-rules").classList.remove("hidden");
+  $("btn-hands").onclick = () => $("modal-hands").classList.remove("hidden");
+  document.querySelectorAll(".modal-close").forEach((btn) => {
+    btn.onclick = () => $(btn.dataset.close).classList.add("hidden");
+  });
+  document.querySelectorAll(".modal-backdrop").forEach((bg) => {
+    bg.onclick = (e) => {
+      if (e.target === bg) bg.classList.add("hidden");
+    };
+  });
 
   // Event listeners
   $("buyin-slider").oninput = (e) => {
@@ -340,17 +438,20 @@
 
   $("btn-join-cash").onclick = () => {
     playTone(880, 0.06);
+    joinDrawerOpen = false;
     send({ type: "join_cash", buyIn: Number($("buyin-slider").value) });
   };
 
   $("btn-start-practice").onclick = () => {
     playTone(520, 0.08);
+    joinDrawerOpen = false;
     send({ type: "start_practice" });
   };
 
   $("btn-start-hand").onclick = () => send({ type: "next_hand" });
   $("btn-reset-practice").onclick = () => send({ type: "reset_practice_chips" });
-  $("btn-switch-cash").onclick = () => send({ type: "switch_to_cash" });
+  $("btn-stop-practice").onclick = () => send({ type: "stop_practice" });
+  $("btn-stop-practice-turn").onclick = () => send({ type: "stop_practice" });
   $("btn-leave").onclick = () => send({ type: "leave" });
 
   $("btn-rebuy").onclick = () => {
@@ -394,14 +495,17 @@
   $("btn-logs").onclick = () => $("logs-drawer").classList.toggle("hidden");
   $("btn-close-logs").onclick = () => $("logs-drawer").classList.add("hidden");
 
-  // Periodic timer bar refresh
+  // Periodic timer & status countdown refresh
   setInterval(() => {
-    if (latestState && latestState.actionSeat !== null && latestState.turnDeadline) {
-      const fill = document.querySelector(".seat-pod.active-turn .timer-fill");
-      if (fill) {
-        const remain = Math.max(0, latestState.turnDeadline - Date.now());
-        const pct = Math.min(100, (remain / (latestState.config.turnTimeoutSec * 1000)) * 100);
-        fill.style.width = `${pct}%`;
+    if (latestState) {
+      updateStatusBanner(latestState);
+      if (latestState.actionSeat !== null && latestState.turnDeadline) {
+        const fill = document.querySelector(".seat-pod.active-turn .timer-fill");
+        if (fill) {
+          const remain = Math.max(0, latestState.turnDeadline - Date.now());
+          const pct = Math.min(100, (remain / (latestState.config.turnTimeoutSec * 1000)) * 100);
+          fill.style.width = `${pct}%`;
+        }
       }
     }
   }, 500);

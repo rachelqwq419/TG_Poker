@@ -32,6 +32,7 @@ type ClientMsg =
   | { type: "next_hand" }
   | { type: "set_ready"; ready: boolean }
   | { type: "set_stakes"; smallBlind: number; bigBlind: number }
+  | { type: "update_photo"; photoUrl: string }
   | { type: "action"; action: PlayerActionType; amount?: number }
   | { type: "ping" };
 
@@ -571,6 +572,11 @@ export class PokerRoom extends DurableObject<Env> {
         if (seat.stack <= 0) throw new Error("籌碼不足，請先補充籌碼");
         seat.ready = true;
         this.evaluateReadyCountdown(state);
+      } else if (msg.type === "update_photo") {
+        const seat = state.seats.find((s) => s?.userId === userId);
+        if (seat && msg.photoUrl && /^https:\/\//.test(msg.photoUrl)) {
+          seat.photoUrl = msg.photoUrl;
+        }
       } else if (msg.type === "action") {
         applyPlayerAction(state, userId, msg.action, msg.amount);
         if (state.street === "showdown") {

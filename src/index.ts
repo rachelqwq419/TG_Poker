@@ -33,7 +33,31 @@ async function proxyTelegramAvatar(
     uname
   )}&backgroundColor=1e3a5f&textColor=ffffff`;
 
-  if (!env.TELEGRAM_TOKEN || !/^\d+$/.test(userId)) {
+  if (!/^\d+$/.test(userId)) {
+    return Response.redirect(fallback, 302);
+  }
+
+  // Primary: fetch via production @Vera_Project_bot proxy so all group members' avatars resolve
+  try {
+    const veraRes = await fetch(
+      `https://vera-bot.rachelqwq419.workers.dev/api/tg-avatar/${encodeURIComponent(
+        userId
+      )}?uname=${encodeURIComponent(uname)}`,
+      { signal: AbortSignal.timeout(6000) }
+    );
+    if (veraRes.ok && veraRes.headers.get("content-type")?.startsWith("image/")) {
+      return new Response(veraRes.body, {
+        headers: {
+          "Content-Type": veraRes.headers.get("content-type") || "image/jpeg",
+          "Cache-Control": "public, max-age=3600",
+        },
+      });
+    }
+  } catch {
+    // Fall through to local token fallback
+  }
+
+  if (!env.TELEGRAM_TOKEN) {
     return Response.redirect(fallback, 302);
   }
 

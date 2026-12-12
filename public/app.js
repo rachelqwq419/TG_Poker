@@ -105,6 +105,13 @@
     const qs = new URLSearchParams({ room, uid, uname, ts, sig }).toString();
     ws = new WebSocket(`${proto}//${location.host}/ws/${encodeURIComponent(room)}?${qs}`);
 
+    ws.onopen = () => {
+      const tgPhoto = tg?.initDataUnsafe?.user?.photo_url;
+      if (tgPhoto) {
+        send({ type: "update_photo", photoUrl: tgPhoto });
+      }
+    };
+
     ws.onmessage = (ev) => {
       let msg;
       try {

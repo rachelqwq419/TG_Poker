@@ -3,6 +3,27 @@ import { verifyPokerRequest } from "./auth";
 import { getCoinBalance } from "./coinClient";
 export { PokerRoom } from "./roomDO";
 
+let cachedBotId: string | null = null;
+
+async function getVeraBotId(env: Env): Promise<string | null> {
+  if (cachedBotId) return cachedBotId;
+  if (!env.TELEGRAM_TOKEN) return null;
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/getMe`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    const data = (await res.json()) as any;
+    if (data?.ok && data?.result?.id) {
+      cachedBotId = String(data.result.id);
+      return cachedBotId;
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
 async function proxyTelegramAvatar(
   env: Env,
   userId: string,
@@ -91,6 +112,11 @@ export default {
       }
       const balance = await getCoinBalance(env, auth.uid);
       return Response.json({ balance });
+    }
+
+    if (url.pathname === "/api/vera-avatar") {
+      const botId = await getVeraBotId(env);
+      return proxyTelegramAvatar(env, botId || "vera", "Vera");
     }
 
     if (url.pathname.startsWith("/api/avatar/")) {

@@ -18,6 +18,7 @@
   let soundEnabled = true;
   let peekHidden = false;
   let lastTurnSeat = null;
+  let lastFlashEvent = null;
   let joinDrawerOpen = false;
 
   const $ = (id) => document.getElementById(id);
@@ -187,6 +188,19 @@
       .map((c) => formatCard(c, false, winningCards.has(c)))
       .join("");
 
+    // Center flash for latest action
+    if (state.lastEventText && state.lastEventText !== lastFlashEvent) {
+      lastFlashEvent = state.lastEventText;
+      const flashEl = $("center-flash");
+      flashEl.textContent = `⚡ ${state.lastEventText}`;
+      flashEl.classList.remove("hidden");
+      flashEl.style.animation = "none";
+      void flashEl.offsetWidth;
+      flashEl.style.animation = "";
+      clearTimeout(flashEl._timer);
+      flashEl._timer = setTimeout(() => flashEl.classList.add("hidden"), 2600);
+    }
+
     // Vera quote
     if (state.veraQuote && isPractice) {
       $("vera-bubble").textContent = `薇拉：「${state.veraQuote}」`;
@@ -232,9 +246,18 @@
         .map((c) => formatCard(isMe && peekHidden ? "hidden" : c, true, winningCards.has(c)))
         .join("");
 
-      const avatarSrc = p.isBot
-        ? "https://api.dicebear.com/7.x/bottts/svg?seed=Vera&backgroundColor=7c3aed"
-        : p.photoUrl;
+      const avatarSrc = p.isBot ? "/api/vera-avatar" : p.photoUrl;
+
+      let actionTagHtml = "";
+      if (p.lastActionText) {
+        let actCls = "act-blind";
+        if (p.lastActionText.includes("All-in")) actCls = "act-allin";
+        else if (p.lastActionText.includes("加注") || p.lastActionText.includes("下注")) actCls = "act-raise";
+        else if (p.lastActionText.includes("跟注")) actCls = "act-call";
+        else if (p.lastActionText.includes("過牌")) actCls = "act-check";
+        else if (p.lastActionText.includes("棄牌")) actCls = "act-fold";
+        actionTagHtml = `<span class="action-tag ${actCls}">${escapeHtml(p.lastActionText)}</span>`;
+      }
 
       let timerHtml = "";
       if (isTurn && state.turnDeadline) {
@@ -257,7 +280,7 @@
           <div class="seat-badges">
             ${roles.join("")}
             ${p.betThisStreet > 0 ? `<span class="bet-chip">${p.betThisStreet}</span>` : ""}
-            ${p.lastActionText ? `<span>${escapeHtml(p.lastActionText)}</span>` : ""}
+            ${actionTagHtml}
           </div>
           <div class="seat-cards">${cardsHtml}</div>
           ${timerHtml}

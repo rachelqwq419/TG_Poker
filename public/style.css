@@ -99,7 +99,14 @@ html, body {
 }
 
 .status-banner.my-turn {
-  background: linear-gradient(90deg, rgba(161, 98, 7, 0.85), rgba(202, 138, 4, 0.92), rgba(161, 98, 7, 0.85));
+  background: linear-gradient(90deg, rgba(180, 83, 9, 0.92), rgba(234, 179, 8, 0.96), rgba(180, 83, 9, 0.92));
+  animation: turnPulse 1.2s ease-in-out infinite alternate;
+  box-shadow: 0 4px 18px rgba(250, 204, 21, 0.45);
+}
+
+@keyframes turnPulse {
+  from { filter: brightness(1); transform: scale(1); }
+  to { filter: brightness(1.12); transform: scale(1.01); }
 }
 
 .status-main {
@@ -374,15 +381,61 @@ html, body {
 }
 
 .winner-banner {
-  background: linear-gradient(135deg, #facc15, #eab308);
+  background: linear-gradient(135deg, #facc15, #f59e0b);
   color: #111827;
   font-size: 14px;
   font-weight: 900;
-  padding: 7px 16px;
+  padding: 8px 18px;
   border-radius: 12px;
   text-align: center;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.75);
+  animation: winnerGlow 1.1s ease-in-out infinite alternate;
 }
+
+@keyframes winnerGlow {
+  from { transform: scale(1); box-shadow: 0 0 14px rgba(250, 204, 21, 0.55); }
+  to { transform: scale(1.04); box-shadow: 0 0 28px rgba(250, 204, 21, 0.95); }
+}
+
+.center-flash {
+  background: rgba(15, 23, 42, 0.88);
+  border: 1.5px solid #38bdf8;
+  color: #e0f2fe;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 5px 14px;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  animation: popIn 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes popIn {
+  0% { opacity: 0; transform: scale(0.75) translateY(6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes cardDeal {
+  0% { opacity: 0; transform: translateY(-10px) scale(0.88); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.community-cards .card {
+  animation: cardDeal 0.28s ease-out;
+}
+
+.action-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  animation: popIn 0.22s ease-out;
+}
+.act-check { background: #0284c7; color: #fff; }
+.act-call { background: #16a34a; color: #fff; }
+.act-raise { background: #eab308; color: #111827; }
+.act-allin { background: linear-gradient(135deg, #ef4444, #f97316); color: #fff; }
+.act-fold { background: #475569; color: #cbd5e1; }
+.act-blind { background: rgba(255,255,255,0.16); color: #e2e8f0; }
 
 /* Playing Cards */
 .card {

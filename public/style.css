@@ -471,15 +471,13 @@ html, body {
 }
 .card.mine .c-corner { font-size: 12px; }
 .card.mine .c-corner svg { width: 9px; height: 9px; }
-.card.mine .c-center svg { width: 22px; height: 22px; }
-.card.mine .c-court { font-size: 17px; }
-.card.mine:first-child { transform: rotate(-5deg); }
-.card.mine:last-child { transform: rotate(5deg); }
+.card.mine .c-center svg { width: 20px; height: 20px; }
+.card.mine .c-court { font-size: 15px; }
 
 .card.highlight {
   box-shadow: 0 0 18px 4px #facc15;
   border: 2px solid #facc15;
-  transform: translateY(-5px) !important;
+  margin-top: -5px;
 }
 
 @keyframes cardDeal {

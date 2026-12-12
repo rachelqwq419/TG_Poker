@@ -56,6 +56,9 @@ export interface PlayerSeat {
   sittingOut: boolean; // Waiting for next hand or leaving after hand
   pendingLeave: boolean;
   ready: boolean;
+  lastInteractionAt?: number;
+  consecutiveTimeouts?: number;
+  afkWarned?: boolean;
   lastActionText?: string;
 }
 

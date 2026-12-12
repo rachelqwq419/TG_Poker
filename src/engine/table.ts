@@ -127,6 +127,9 @@ export function seatPlayer(
     sittingOut: inActiveHand,
     pendingLeave: false,
     ready: Boolean(params.isBot),
+    lastInteractionAt: Date.now(),
+    consecutiveTimeouts: 0,
+    afkWarned: false,
   };
 
   state.seats[idx] = seat;
@@ -523,6 +526,12 @@ export function handleTurnTimeout(state: TableState, nowMs = Date.now()): boolea
   }
   const actor = state.seats[state.actionSeat];
   if (!actor) return false;
+
+  actor.consecutiveTimeouts = (actor.consecutiveTimeouts ?? 0) + 1;
+  if (actor.consecutiveTimeouts >= 2 && !actor.isBot) {
+    actor.pendingLeave = true;
+    pushLog(state, `⏰ ${actor.name} 連續 2 次行動超時，本手結束後將自動請離退幣`);
+  }
 
   const toCall = Math.max(0, state.currentBet - actor.betThisStreet);
   applyPlayerAction(

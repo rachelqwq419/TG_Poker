@@ -124,18 +124,28 @@ describe("Table state machine & privacy", () => {
     expect(totalStacks).toBe(200);
   });
 
-  it("auto-folds or auto-checks on turn timeout", () => {
+  it("auto-folds or auto-checks on turn timeout and marks pendingLeave after 2 timeouts", () => {
     const state = createTableState("r4", { turnTimeoutSec: 25 });
-    seatPlayer(state, { userId: "u1", name: "Alice", photoUrl: "", buyIn: 100 });
+    const p1 = seatPlayer(state, { userId: "u1", name: "Alice", photoUrl: "", buyIn: 100 });
     seatPlayer(state, { userId: "u2", name: "Bob", photoUrl: "", buyIn: 100 });
 
     startNewHand(state, 1000);
-    // Not expired yet
     expect(handleTurnTimeout(state, 20000)).toBe(false);
-    // Expired
     expect(handleTurnTimeout(state, 26001)).toBe(true);
-    // SB had to call 1 -> folded -> Bob won
     expect(state.street).toBe("showdown");
+    expect(p1.consecutiveTimeouts).toBe(1);
+    expect(p1.pendingLeave).toBe(false);
+
+    // Second consecutive timeout on next hand marks pendingLeave
+    startNewHand(state, 30000);
+    // In 2-player, dealer button rotated to Bob, so Bob is SB first; advance Bob's action to Alice
+    const firstActor = state.seats[state.actionSeat!]!;
+    if (firstActor.userId === "u2") {
+      applyPlayerAction(state, "u2", "raise", 6, 31000);
+    }
+    expect(handleTurnTimeout(state, 60000)).toBe(true);
+    expect(p1.consecutiveTimeouts).toBe(2);
+    expect(p1.pendingLeave).toBe(true);
   });
 
   it("supports 0-Token Vera practice bot decisions", () => {

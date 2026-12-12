@@ -15,6 +15,10 @@ import {
 import type { PlayerActionType, TableState } from "./engine/types";
 import { decideVeraAction, VERA_BOT_ID } from "./engine/veraAi";
 
+const DISCONNECT_GRACE_MS = 60_000; // 斷線或切換至後台 60 秒自動退幣請離
+const AFK_WARN_MS = 150_000; // 2 分 30 秒無動作發送警告
+const AFK_KICK_MS = 180_000; // 3 分鐘無動作自動踢出並退幣
+
 interface WsMeta {
   userId: string;
   userName: string;
@@ -31,6 +35,7 @@ type ClientMsg =
   | { type: "start_hand" }
   | { type: "next_hand" }
   | { type: "set_ready"; ready: boolean }
+  | { type: "stay_active" }
   | { type: "set_stakes"; smallBlind: number; bigBlind: number }
   | { type: "update_photo"; photoUrl: string }
   | { type: "action"; action: PlayerActionType; amount?: number }
@@ -38,7 +43,7 @@ type ClientMsg =
 
 export class PokerRoom extends DurableObject<Env> {
   private stateData: TableState | null = null;
-  private nextAlarmReason: "vera" | "timeout" | "countdown" | "cleanup" | null = null;
+  private nextAlarmReason: "vera" | "timeout" | "countdown" | "afk_check" | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -69,7 +74,7 @@ export class PokerRoom extends DurableObject<Env> {
     if (row) {
       this.stateData = JSON.parse(row.state_json) as TableState;
       this.nextAlarmReason =
-        (row.alarm_reason as "vera" | "timeout" | "countdown" | "cleanup" | null) ?? null;
+        (row.alarm_reason as "vera" | "timeout" | "countdown" | "afk_check" | null) ?? null;
       return this.stateData;
     }
 
@@ -145,25 +150,41 @@ export class PokerRoom extends DurableObject<Env> {
       return;
     }
 
-    // Arm cleanup alarm if any non-bot player is currently disconnected
-    let earliestDisconnect: number | null = null;
+    // Arm AFK / disconnect check alarm whenever any human is seated in waiting/showdown
+    let earliestCheck: number | null = null;
     for (const s of state.seats) {
-      if (s && !s.isBot && !s.connected && s.disconnectedAt) {
-        if (earliestDisconnect === null || s.disconnectedAt < earliestDisconnect) {
-          earliestDisconnect = s.disconnectedAt;
-        }
+      if (!s || s.isBot) continue;
+      let candidate: number;
+      if (!s.connected && s.disconnectedAt) {
+        candidate = s.disconnectedAt + DISCONNECT_GRACE_MS;
+      } else {
+        const lastAct = s.lastInteractionAt ?? Date.now();
+        candidate = s.afkWarned ? lastAct + AFK_KICK_MS : lastAct + AFK_WARN_MS;
+      }
+      if (earliestCheck === null || candidate < earliestCheck) {
+        earliestCheck = candidate;
       }
     }
-    if (earliestDisconnect !== null) {
-      this.nextAlarmReason = "cleanup";
+
+    if (earliestCheck !== null) {
+      this.nextAlarmReason = "afk_check";
       this.saveState();
-      await this.ctx.storage.setAlarm(earliestDisconnect + 90_000);
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, earliestCheck));
       return;
     }
 
     this.nextAlarmReason = null;
     this.saveState();
     await this.ctx.storage.deleteAlarm();
+  }
+
+  private touchSeatActivity(state: TableState, userId: string): void {
+    const seat = state.seats.find((s) => s?.userId === userId);
+    if (seat) {
+      seat.lastInteractionAt = Date.now();
+      seat.afkWarned = false;
+      seat.consecutiveTimeouts = 0;
+    }
   }
 
   private evaluateReadyCountdown(state: TableState): void {
@@ -429,6 +450,9 @@ export class PokerRoom extends DurableObject<Env> {
         // Never auto-start immediately when 2nd+ player sits down; require all players to click Ready
         state.lastEventText = `${userName} 已入座！請所有玩家點擊「準備開局」`;
         this.evaluateReadyCountdown(state);
+      } else if (msg.type === "stay_active") {
+        this.touchSeatActivity(state, userId);
+        this.sendToUser(userId, { type: "info", message: "已確認你還在線上，繼續保留座位！" });
       } else if (msg.type === "set_ready") {
         if (state.street !== "waiting" && state.street !== "showdown") {
           throw new Error("目前牌局尚在進行中");
@@ -438,6 +462,7 @@ export class PokerRoom extends DurableObject<Env> {
         if (msg.ready && seat.stack <= 0) {
           throw new Error("籌碼不足，請先補充籌碼或重新領取籌碼");
         }
+        this.touchSeatActivity(state, userId);
         seat.ready = Boolean(msg.ready);
         if (seat.ready) {
           state.lastEventText =
@@ -476,6 +501,7 @@ export class PokerRoom extends DurableObject<Env> {
 
         seat.stack += amount;
         seat.sittingOut = false;
+        this.touchSeatActivity(state, userId);
         this.upsertEscrow(userId, userName, seat.stack);
         const newBal = await getCoinBalance(this.env, userId);
         this.sendToUser(userId, { type: "balance", balance: newBal });
@@ -538,6 +564,8 @@ export class PokerRoom extends DurableObject<Env> {
           if (s) {
             s.stack = 200;
             s.sittingOut = false;
+            s.lastInteractionAt = Date.now();
+            s.afkWarned = false;
           }
         }
         startNewHand(state);
@@ -570,6 +598,7 @@ export class PokerRoom extends DurableObject<Env> {
         const seat = state.seats.find((s) => s?.userId === userId);
         if (!seat) throw new Error("你尚未入座");
         if (seat.stack <= 0) throw new Error("籌碼不足，請先補充籌碼");
+        this.touchSeatActivity(state, userId);
         seat.ready = true;
         this.evaluateReadyCountdown(state);
       } else if (msg.type === "update_photo") {
@@ -578,6 +607,7 @@ export class PokerRoom extends DurableObject<Env> {
           seat.photoUrl = msg.photoUrl;
         }
       } else if (msg.type === "action") {
+        this.touchSeatActivity(state, userId);
         applyPlayerAction(state, userId, msg.action, msg.amount);
         if (state.street === "showdown") {
           this.syncCashEscrow(state);
@@ -664,23 +694,40 @@ export class PokerRoom extends DurableObject<Env> {
           state.countdownDeadline = null;
         }
       }
-    } else if (reason === "cleanup") {
+    } else if (reason === "afk_check") {
       const now = Date.now();
       for (let i = 0; i < state.seats.length; i++) {
         const s = state.seats[i];
-        if (
-          s &&
-          !s.isBot &&
+        if (!s || s.isBot) continue;
+
+        const isDisconnectedTimeout =
           !s.connected &&
           s.disconnectedAt &&
-          now - s.disconnectedAt >= 89_000
-        ) {
+          now - s.disconnectedAt >= DISCONNECT_GRACE_MS - 500;
+        const lastAct = s.lastInteractionAt ?? now;
+        const isAfkTimeout = now - lastAct >= AFK_KICK_MS - 500;
+
+        if (isDisconnectedTimeout || isAfkTimeout) {
+          const kickedUid = s.userId;
+          const kickedName = s.name;
+          const reasonMsg = isDisconnectedTimeout
+            ? "⏰ 偵測到你已離線或背景待機超過 60 秒，系統已自動幫你離座並退還剩餘籌碼！"
+            : "⏰ 因超過 3 分鐘未進行任何操作，系統已自動請離並退還剩餘籌碼！";
           await this.cashOutSeat(i);
+          this.sendToUser(kickedUid, { type: "kicked", message: reasonMsg });
+          state.lastEventText = `${kickedName} 因長時間未動作已自動離座`;
+        } else if (s.connected && !s.afkWarned && now - lastAct >= AFK_WARN_MS - 500) {
+          s.afkWarned = true;
+          this.sendToUser(s.userId, {
+            type: "afk_warn",
+            message: "⚠️ 你已超過 2 分半鐘無操作，30 秒後將自動離座退幣！",
+          });
         }
       }
+
       const remainingHumans = state.seats.filter((s) => s !== null && !s.isBot).length;
       if (remainingHumans === 0) {
-        this.resetTableState(state, "cash", "所有玩家已離開，牌桌已重置等待開局！");
+        this.resetTableState(state, "cash", "牌桌無人或已閒置超時，已重置等待新玩家！");
       } else {
         this.evaluateReadyCountdown(state);
       }

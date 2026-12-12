@@ -113,6 +113,39 @@ html, body {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
 }
 
+.afk-banner {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(135deg, #b91c1c, #dc2626);
+  border: 2px solid #fecaca;
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 800;
+  z-index: 115;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 92%;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7);
+  animation: turnPulse 0.9s ease-in-out infinite alternate;
+}
+
+.btn-stay-active {
+  background: #fde047;
+  color: #111827;
+  border: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 900;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .logs-drawer {
   position: absolute;
   top: 54px;

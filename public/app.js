@@ -128,6 +128,14 @@
       } else if (msg.type === "error") {
         showToast(`⚠️ ${msg.message}`);
       } else if (msg.type === "info") {
+        $("afk-banner").classList.add("hidden");
+        showToast(msg.message);
+      } else if (msg.type === "afk_warn") {
+        $("afk-msg").textContent = msg.message;
+        $("afk-banner").classList.remove("hidden");
+        playTone(520, 0.18, "triangle");
+      } else if (msg.type === "kicked") {
+        $("afk-banner").classList.add("hidden");
         showToast(msg.message);
       }
     };
@@ -717,6 +725,11 @@
       action: val >= max ? "allin" : "raise",
       amount: val,
     });
+  };
+
+  $("btn-stay-active").onclick = () => {
+    $("afk-banner").classList.add("hidden");
+    send({ type: "stay_active" });
   };
 
   $("btn-sound").onclick = () => {

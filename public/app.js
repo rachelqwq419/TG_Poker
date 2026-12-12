@@ -246,7 +246,7 @@
         .map((c) => formatCard(isMe && peekHidden ? "hidden" : c, true, winningCards.has(c)))
         .join("");
 
-      const avatarSrc = p.isBot ? "/api/vera-avatar" : p.photoUrl;
+      const avatarSrc = p.isBot ? "/vera-avatar.jpg" : p.photoUrl;
 
       let actionTagHtml = "";
       if (p.lastActionText) {

@@ -195,7 +195,7 @@
     $("mode-badge").textContent = isPractice ? "🤖 薇拉練習場 (免費)" : "真錢對戰";
     $("mode-badge").className = `badge ${isPractice ? "badge-practice" : "badge-cash"}`;
     $("blinds-badge").textContent = `盲注 ${state.config.smallBlind}/${state.config.bigBlind}`;
-    $("pot-display").innerHTML = `🪙 總底池 <strong>${state.pot}</strong>`;
+    $("pot-display").innerHTML = `💰 總底池 <strong>${state.pot}</strong>`;
 
     renderStreetSteps(state.street);
     updateStatusBanner(state);
@@ -224,29 +224,10 @@
     }
     $("community-cards").innerHTML = commHtml;
 
-    // Center flash for latest action
-    if (state.lastEventText && state.lastEventText !== lastFlashEvent) {
-      lastFlashEvent = state.lastEventText;
-      const flashEl = $("center-flash");
-      flashEl.textContent = `⚡ ${state.lastEventText}`;
-      flashEl.classList.remove("hidden");
-      flashEl.style.animation = "none";
-      void flashEl.offsetWidth;
-      flashEl.style.animation = "";
-      clearTimeout(flashEl._timer);
-      flashEl._timer = setTimeout(() => flashEl.classList.add("hidden"), 2600);
-    }
-
-    // Vera quote
-    if (state.veraQuote && isPractice) {
-      $("vera-bubble").textContent = `薇拉：「${state.veraQuote}」`;
-      $("vera-bubble").classList.remove("hidden");
-    } else {
-      $("vera-bubble").classList.add("hidden");
-    }
-
-    // Winner banner + confetti celebration
-    if (state.street === "showdown" && state.winners?.length) {
+    // Center feedback: avoid stacking 3 banners; Showdown winner banner takes priority over flash
+    const isShowdownWithWinner = state.street === "showdown" && state.winners?.length;
+    if (isShowdownWithWinner) {
+      $("center-flash").classList.add("hidden");
       $("winner-banner").innerHTML = state.winners
         .map((w) => `🏆 ${escapeHtml(w.name)} +${w.amount}（${escapeHtml(w.handName)}）`)
         .join("<br/>");
@@ -262,6 +243,25 @@
       }
     } else {
       $("winner-banner").classList.add("hidden");
+      if (state.lastEventText && state.lastEventText !== lastFlashEvent) {
+        lastFlashEvent = state.lastEventText;
+        const flashEl = $("center-flash");
+        flashEl.textContent = `⚡ ${state.lastEventText}`;
+        flashEl.classList.remove("hidden");
+        flashEl.style.animation = "none";
+        void flashEl.offsetWidth;
+        flashEl.style.animation = "";
+        clearTimeout(flashEl._timer);
+        flashEl._timer = setTimeout(() => flashEl.classList.add("hidden"), 2400);
+      }
+    }
+
+    // Vera quote
+    if (state.veraQuote && isPractice) {
+      $("vera-bubble").textContent = `薇拉：「${state.veraQuote}」`;
+      $("vera-bubble").classList.remove("hidden");
+    } else {
+      $("vera-bubble").classList.add("hidden");
     }
 
     // Seats (rotate so mySeatIndex is at pos-0)
@@ -312,26 +312,51 @@
         timerHtml = `<div class="timer-bar"><div class="timer-fill" style="width:${pct}%"></div></div>`;
       }
 
-      seatsHtml += `
-        <div class="seat-pod pos-${visualPos} ${isMe ? "is-me" : ""} ${
-        isTurn ? "active-turn" : ""
-      } ${p.folded ? "folded" : ""}" ${isMe ? 'id="my-seat-pod"' : ""}>
-          <div class="seat-top">
-            <img class="avatar" src="${avatarSrc}" alt="" />
-            <div class="seat-meta">
-              <div class="seat-name">${escapeHtml(p.name)}${isMe ? " (你)" : ""}</div>
-              <div class="seat-stack">🪙 ${p.stack}</div>
+      if (isMe) {
+        seatsHtml += `
+          <div id="my-seat-pod" class="seat-pod pos-${visualPos} is-me ${
+          isTurn ? "active-turn" : ""
+        } ${p.folded ? "folded" : ""}">
+            <div class="seat-me-left">
+              <div class="seat-top">
+                <img class="avatar" src="${avatarSrc}" alt="" />
+                <div class="seat-meta">
+                  <div class="seat-name">${escapeHtml(p.name)} (你)</div>
+                  <div class="seat-stack">💰 ${p.stack}</div>
+                </div>
+              </div>
+              <div class="seat-badges">
+                ${roles.join("")}
+                ${p.betThisStreet > 0 ? `<span class="bet-chip">注 ${p.betThisStreet}</span>` : ""}
+                ${actionTagHtml}
+              </div>
             </div>
+            <div class="seat-cards">${cardsHtml}</div>
+            ${timerHtml}
           </div>
-          <div class="seat-badges">
-            ${roles.join("")}
-            ${p.betThisStreet > 0 ? `<span class="bet-chip">注 ${p.betThisStreet}</span>` : ""}
-            ${actionTagHtml}
+        `;
+      } else {
+        seatsHtml += `
+          <div class="seat-pod pos-${visualPos} ${isTurn ? "active-turn" : ""} ${
+          p.folded ? "folded" : ""
+        }">
+            <div class="seat-top">
+              <img class="avatar" src="${avatarSrc}" alt="" />
+              <div class="seat-meta">
+                <div class="seat-name">${escapeHtml(p.name)}</div>
+                <div class="seat-stack">💰 ${p.stack}</div>
+              </div>
+            </div>
+            <div class="seat-badges">
+              ${roles.join("")}
+              ${p.betThisStreet > 0 ? `<span class="bet-chip">注 ${p.betThisStreet}</span>` : ""}
+              ${actionTagHtml}
+            </div>
+            <div class="seat-cards">${cardsHtml}</div>
+            ${timerHtml}
           </div>
-          <div class="seat-cards">${cardsHtml}</div>
-          ${timerHtml}
-        </div>
-      `;
+        `;
+      }
     }
 
     $("seats-layer").innerHTML = seatsHtml;

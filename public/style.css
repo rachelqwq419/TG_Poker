@@ -272,23 +272,24 @@ html, body {
   font-weight: 700;
 }
 
-/* ── Poker Table Geometry ── */
+/* ── Poker Table Geometry (Zero-Overlap Safe Zone) ── */
 .poker-table {
   position: relative;
   width: 100%;
   flex: 1;
   min-height: 0;
-  max-height: 540px;
+  max-height: 560px;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 58px 135px 104px;
 }
 
 .table-rail {
-  width: 82%;
-  height: 80%;
+  width: 100%;
+  height: 100%;
   border-radius: 220px;
-  padding: 13px;
+  padding: 12px;
   background: linear-gradient(145deg, #7c4a26 0%, #4b2a14 55%, #693c1d 100%);
   box-shadow:
     0 22px 55px rgba(0, 0, 0, 0.75),
@@ -310,27 +311,29 @@ html, body {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 14px 20px;
+  padding: 12px 18px;
   position: relative;
   overflow: hidden;
 }
 
 .felt-watermark {
   position: absolute;
-  bottom: 14%;
-  font-size: 11px;
+  bottom: 8%;
+  font-size: 10px;
   font-weight: 900;
   letter-spacing: 3px;
-  color: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.08);
   pointer-events: none;
   user-select: none;
 }
 
 .table-hud {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
   z-index: 2;
 }
 
@@ -420,23 +423,23 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  line-height: 0.95;
+  line-height: 0.9;
   font-weight: 900;
-  font-size: 13px;
+  font-size: 11.5px;
   gap: 1px;
 }
-.card .c-corner svg { width: 10px; height: 10px; }
-.card .c-tl { top: 4px; left: 5px; }
-.card .c-br { bottom: 4px; right: 5px; transform: rotate(180deg); }
+.card .c-corner svg { width: 9px; height: 9px; }
+.card .c-tl { top: 4px; left: 4px; }
+.card .c-br { bottom: 4px; right: 4px; transform: rotate(180deg); }
 .card .c-center {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
 }
-.card .c-center svg { width: 26px; height: 26px; }
+.card .c-center svg { width: 20px; height: 20px; }
 .card .c-court {
-  font-size: 20px;
+  font-size: 15px;
   font-weight: 900;
   letter-spacing: -0.5px;
   line-height: 1;
@@ -563,8 +566,38 @@ html, body {
 }
 
 .seat-pod.is-me {
-  width: 186px;
-  border-color: rgba(56, 189, 248, 0.55);
+  width: auto;
+  min-width: 270px;
+  max-width: 340px;
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.seat-me-left {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.seat-pod.is-me .seat-badges {
+  justify-content: flex-start;
+}
+
+.seat-pod.is-me .seat-cards {
+  flex-shrink: 0;
+}
+
+.seat-pod.is-me .timer-bar {
+  position: absolute;
+  bottom: 0;
+  left: 6px;
+  right: 6px;
+  width: auto;
 }
 
 .seat-pod.active-turn {
@@ -769,17 +802,23 @@ html, body {
 .btn-slate { background: #475569; }
 
 @media (max-width: 640px) {
-  .table-rail { width: 92%; height: 74%; border-radius: 140px; padding: 9px; }
-  .table-felt { border-radius: 132px; padding: 10px; }
-  .seat-pod { width: 116px; padding: 5px 6px; }
-  .seat-pod.is-me { width: 142px; }
+  .poker-table { padding: 48px 16px 94px; }
+  .table-rail { border-radius: 130px; padding: 8px; }
+  .table-felt { border-radius: 122px; padding: 8px 10px; gap: 6px; }
+  .seat-pod { width: 112px; padding: 5px 6px; }
+  .seat-pod.is-me { min-width: 230px; max-width: 92vw; padding: 6px 10px; gap: 8px; }
   .card, .card-slot { width: 42px; height: 60px; }
-  .card .c-corner { font-size: 10px; }
-  .card .c-center { font-size: 18px; }
+  .card .c-corner { font-size: 9.5px; }
+  .card .c-corner svg { width: 7px; height: 7px; }
+  .card .c-center svg { width: 15px; height: 15px; }
+  .card .c-court { font-size: 12px; }
   .card.mini { width: 32px; height: 46px; }
-  .card.mini .c-corner { font-size: 8.5px; }
-  .card.mini .c-center { font-size: 14px; }
-  .card.mine { width: 38px; height: 54px; }
+  .card.mini .c-corner { font-size: 8px; }
+  .card.mini .c-center svg { width: 12px; height: 12px; }
+  .card.mine { width: 40px; height: 56px; }
+  .card.mine .c-corner { font-size: 9px; }
+  .card.mine .c-center svg { width: 14px; height: 14px; }
+  .card.mine .c-court { font-size: 11px; }
   .peek-hint { display: none; }
   .spectate-bar { flex-direction: column; align-items: stretch; text-align: center; }
 }

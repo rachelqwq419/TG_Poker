@@ -177,6 +177,40 @@ export class PokerRoom extends DurableObject<Env> {
     }
   }
 
+  private resetTableState(
+    state: TableState,
+    mode: "cash" | "practice",
+    message: string
+  ): void {
+    state.config.mode = mode;
+    state.handNumber = 0;
+    state.street = "waiting";
+    state.seats = Array.from({ length: state.config.maxSeats }, () => null);
+    state.deck = [];
+    state.communityCards = [];
+    state.dealerSeat = 0;
+    state.sbSeat = 0;
+    state.bbSeat = 0;
+    state.actionSeat = null;
+    state.turnDeadline = null;
+    state.currentBet = 0;
+    state.minRaiseIncrement = state.config.bigBlind;
+    state.pot = 0;
+    state.winners = [];
+    state.veraQuote = null;
+    state.lastEventText = message;
+    state.logs = [message];
+  }
+
+  private syncCashEscrow(state: TableState): void {
+    if (state.config.mode !== "cash") return;
+    for (const s of state.seats) {
+      if (s && !s.isBot) {
+        this.upsertEscrow(s.userId, s.name, s.stack);
+      }
+    }
+  }
+
   private async cashOutSeat(seatIndex: number): Promise<void> {
     const state = this.getState();
     const seat = state.seats[seatIndex];
@@ -186,29 +220,29 @@ export class PokerRoom extends DurableObject<Env> {
     const uname = seat.name;
     const stackToReturn = seat.stack;
 
-    if (state.config.mode === "cash" && !seat.isBot && stackToReturn > 0) {
-      const ok = await transferCoin(
-        this.env,
-        this.env.BOT_WALLET_ID,
-        uid,
-        stackToReturn
-      );
-      if (!ok) {
+    if (state.config.mode === "cash" && !seat.isBot) {
+      if (stackToReturn > 0) {
+        const ok = await transferCoin(
+          this.env,
+          this.env.BOT_WALLET_ID,
+          uid,
+          stackToReturn
+        );
+        if (!ok) {
+          this.sendToUser(uid, {
+            type: "error",
+            message: "退還 Coin 至錢包失敗，籌碼已安全保留在託管帳本，請稍後再試",
+          });
+          return;
+        }
         this.sendToUser(uid, {
-          type: "error",
-          message: "退還 Coin 至錢包失敗，籌碼已安全保留在託管帳本，請稍後再試",
+          type: "info",
+          message: `已結算並退還 ${stackToReturn} Coin 至你的錢包`,
         });
-        return;
       }
       this.upsertEscrow(uid, uname, 0);
       const newBal = await getCoinBalance(this.env, uid);
       this.sendToUser(uid, { type: "balance", balance: newBal });
-      this.sendToUser(uid, {
-        type: "info",
-        message: `已結算並退還 ${stackToReturn} Coin 至你的錢包`,
-      });
-    } else if (state.config.mode === "cash" && !seat.isBot) {
-      this.upsertEscrow(uid, uname, 0);
     }
 
     state.seats[seatIndex] = null;
@@ -222,6 +256,10 @@ export class PokerRoom extends DurableObject<Env> {
       if (s && s.pendingLeave) {
         await this.cashOutSeat(i);
       }
+    }
+    const humanCount = state.seats.filter((s) => s !== null && !s.isBot).length;
+    if (humanCount === 0) {
+      this.resetTableState(state, "cash", "所有玩家已離座，牌桌已重置等待開局！");
     }
   }
 
@@ -257,7 +295,7 @@ export class PokerRoom extends DurableObject<Env> {
       })
     );
 
-    if (state.config.mode === "cash" && userId) {
+    if (userId) {
       this.ctx.waitUntil(
         getCoinBalance(this.env, userId).then((bal) => {
           try {
@@ -380,11 +418,9 @@ export class PokerRoom extends DurableObject<Env> {
           const seat = state.seats[idx]!;
           if (state.street === "waiting" || state.street === "showdown") {
             await this.cashOutSeat(idx);
-            if (state.config.mode === "practice") {
-              removePracticeBot(state);
-              state.street = "waiting";
-              state.communityCards = [];
-              state.winners = [];
+            const remainingHumans = state.seats.filter((s) => s !== null && !s.isBot).length;
+            if (state.config.mode === "practice" || remainingHumans === 0) {
+              this.resetTableState(state, "cash", "已離座，牌桌已重置等待新玩家！");
             }
           } else {
             seat.pendingLeave = true;
@@ -410,8 +446,7 @@ export class PokerRoom extends DurableObject<Env> {
         if (hasRealCashPlayers) {
           throw new Error("目前真錢桌已有玩家在座，無法直接切換為練習模式");
         }
-        state.config.mode = "practice";
-        state.seats = Array.from({ length: state.config.maxSeats }, () => null);
+        this.resetTableState(state, "practice", "已開啟薇拉單人練習場（免費虛擬籌碼）！");
         seatPlayer(state, {
           userId,
           name: userName,
@@ -427,6 +462,7 @@ export class PokerRoom extends DurableObject<Env> {
         if (state.street !== "waiting" && state.street !== "showdown") {
           throw new Error("請等這手牌結束");
         }
+        state.handNumber = 0;
         for (const s of state.seats) {
           if (s) {
             s.stack = 200;
@@ -436,17 +472,11 @@ export class PokerRoom extends DurableObject<Env> {
         startNewHand(state);
       } else if (msg.type === "stop_practice" || msg.type === "switch_to_cash") {
         if (state.config.mode !== "practice") return;
-        state.config.mode = "cash";
-        state.seats = Array.from({ length: state.config.maxSeats }, () => null);
-        state.street = "waiting";
-        state.actionSeat = null;
-        state.turnDeadline = null;
-        state.communityCards = [];
-        state.winners = [];
-        state.veraQuote = null;
-        state.pot = 0;
-        state.lastEventText = "已結束單人練習，回到觀戰大廳";
-        state.logs = ["已結束單人練習並切換回真錢對戰桌，請選擇買入金額入座！"];
+        this.resetTableState(
+          state,
+          "cash",
+          "已結束單人練習並切換回真錢對戰桌，請選擇買入金額入座！"
+        );
       } else if (msg.type === "set_stakes") {
         if (state.street !== "waiting" || countSeatedPlayers(state) > 0) {
           throw new Error("僅限空桌等待時調整盲注級別");
@@ -474,6 +504,7 @@ export class PokerRoom extends DurableObject<Env> {
       } else if (msg.type === "action") {
         applyPlayerAction(state, userId, msg.action, msg.amount);
         if (state.street === "showdown") {
+          this.syncCashEscrow(state);
           await this.processPendingLeaves();
         }
       }
@@ -533,10 +564,14 @@ export class PokerRoom extends DurableObject<Env> {
           Date.now(),
           decision.quote
         );
+        if ((state.street as string) === "showdown") {
+          await this.processPendingLeaves();
+        }
       }
     } else if (reason === "timeout") {
       handleTurnTimeout(state, Date.now());
       if (state.street === "showdown") {
+        this.syncCashEscrow(state);
         await this.processPendingLeaves();
       }
     } else if (reason === "next_hand") {
@@ -558,7 +593,10 @@ export class PokerRoom extends DurableObject<Env> {
           }
         }
 
-        if (countSeatedPlayers(state) >= 2) {
+        const remainingHumans = state.seats.filter((s) => s !== null && !s.isBot).length;
+        if (remainingHumans === 0) {
+          this.resetTableState(state, "cash", "所有玩家已離開，牌桌已重置等待開局！");
+        } else if (countSeatedPlayers(state) >= 2) {
           startNewHand(state);
         } else {
           state.street = "waiting";

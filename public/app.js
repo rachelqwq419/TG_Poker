@@ -224,6 +224,11 @@
     }
     $("community-cards").innerHTML = commHtml;
 
+    if (state.street === "waiting") {
+      lastWinnerHand = null;
+      lastFlashEvent = null;
+    }
+
     // Center feedback: avoid stacking 3 banners; Showdown winner banner takes priority over flash
     const isShowdownWithWinner = state.street === "showdown" && state.winners?.length;
     if (isShowdownWithWinner) {

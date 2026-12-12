@@ -30,13 +30,14 @@ type ClientMsg =
   | { type: "switch_to_cash" }
   | { type: "start_hand" }
   | { type: "next_hand" }
+  | { type: "set_ready"; ready: boolean }
   | { type: "set_stakes"; smallBlind: number; bigBlind: number }
   | { type: "action"; action: PlayerActionType; amount?: number }
   | { type: "ping" };
 
 export class PokerRoom extends DurableObject<Env> {
   private stateData: TableState | null = null;
-  private nextAlarmReason: "vera" | "timeout" | "next_hand" | null = null;
+  private nextAlarmReason: "vera" | "timeout" | "countdown" | "cleanup" | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -67,7 +68,7 @@ export class PokerRoom extends DurableObject<Env> {
     if (row) {
       this.stateData = JSON.parse(row.state_json) as TableState;
       this.nextAlarmReason =
-        (row.alarm_reason as "vera" | "timeout" | "next_hand" | null) ?? null;
+        (row.alarm_reason as "vera" | "timeout" | "countdown" | "cleanup" | null) ?? null;
       return this.stateData;
     }
 
@@ -133,16 +134,66 @@ export class PokerRoom extends DurableObject<Env> {
       }
     }
 
-    if (state.street === "showdown") {
-      this.nextAlarmReason = "next_hand";
+    if (
+      (state.street === "waiting" || state.street === "showdown") &&
+      state.countdownDeadline
+    ) {
+      this.nextAlarmReason = "countdown";
       this.saveState();
-      await this.ctx.storage.setAlarm(Date.now() + 5000);
+      await this.ctx.storage.setAlarm(state.countdownDeadline);
+      return;
+    }
+
+    // Arm cleanup alarm if any non-bot player is currently disconnected
+    let earliestDisconnect: number | null = null;
+    for (const s of state.seats) {
+      if (s && !s.isBot && !s.connected && s.disconnectedAt) {
+        if (earliestDisconnect === null || s.disconnectedAt < earliestDisconnect) {
+          earliestDisconnect = s.disconnectedAt;
+        }
+      }
+    }
+    if (earliestDisconnect !== null) {
+      this.nextAlarmReason = "cleanup";
+      this.saveState();
+      await this.ctx.storage.setAlarm(earliestDisconnect + 90_000);
       return;
     }
 
     this.nextAlarmReason = null;
     this.saveState();
     await this.ctx.storage.deleteAlarm();
+  }
+
+  private evaluateReadyCountdown(state: TableState): void {
+    if (state.street !== "waiting" && state.street !== "showdown") {
+      state.countdownType = null;
+      state.countdownDeadline = null;
+      return;
+    }
+
+    // Remove busted non-bot seats or mark sittingOut; only count players with stack > 0
+    const eligible = state.seats.filter(
+      (s): s is NonNullable<typeof s> => s !== null && s.stack > 0 && !s.pendingLeave
+    );
+
+    if (eligible.length >= 2 && eligible.every((s) => s.ready)) {
+      const targetType = state.street === "waiting" ? "start" : "next";
+      if (!state.countdownDeadline || state.countdownType !== targetType) {
+        const delayMs = targetType === "start" ? 10_000 : 5_000;
+        state.countdownType = targetType;
+        state.countdownDeadline = Date.now() + delayMs;
+        state.lastEventText =
+          targetType === "start"
+            ? "全員已準備！10 秒後自動開始遊戲！"
+            : "全員已確認！5 秒後自動開始下一手！";
+      }
+    } else {
+      if (state.countdownDeadline) {
+        state.countdownType = null;
+        state.countdownDeadline = null;
+      }
+    }
   }
 
   private broadcastState(): void {
@@ -374,12 +425,28 @@ export class PokerRoom extends DurableObject<Env> {
         const newBal = await getCoinBalance(this.env, userId);
         this.sendToUser(userId, { type: "balance", balance: newBal });
 
-        if (
-          (state.street === "waiting" || state.street === "showdown") &&
-          countSeatedPlayers(state) >= 2
-        ) {
-          startNewHand(state);
+        // Never auto-start immediately when 2nd+ player sits down; require all players to click Ready
+        state.lastEventText = `${userName} 已入座！請所有玩家點擊「準備開局」`;
+        this.evaluateReadyCountdown(state);
+      } else if (msg.type === "set_ready") {
+        if (state.street !== "waiting" && state.street !== "showdown") {
+          throw new Error("目前牌局尚在進行中");
         }
+        const seat = state.seats.find((s) => s?.userId === userId);
+        if (!seat) throw new Error("你尚未入座");
+        if (msg.ready && seat.stack <= 0) {
+          throw new Error("籌碼不足，請先補充籌碼或重新領取籌碼");
+        }
+        seat.ready = Boolean(msg.ready);
+        if (seat.ready) {
+          state.lastEventText =
+            state.street === "showdown"
+              ? `${userName} 已確認結果，準備下一手`
+              : `${userName} 已準備就緒`;
+        } else {
+          state.lastEventText = `${userName} 取消了準備`;
+        }
+        this.evaluateReadyCountdown(state);
       } else if (msg.type === "rebuy") {
         if (state.config.mode !== "cash") {
           throw new Error("練習模式請使用免費重置籌碼");
@@ -412,6 +479,7 @@ export class PokerRoom extends DurableObject<Env> {
         const newBal = await getCoinBalance(this.env, userId);
         this.sendToUser(userId, { type: "balance", balance: newBal });
         state.logs.push(`${userName} 補碼 ${amount} Coin`);
+        this.evaluateReadyCountdown(state);
       } else if (msg.type === "leave") {
         const idx = state.seats.findIndex((s) => s?.userId === userId);
         if (idx !== -1) {
@@ -421,6 +489,8 @@ export class PokerRoom extends DurableObject<Env> {
             const remainingHumans = state.seats.filter((s) => s !== null && !s.isBot).length;
             if (state.config.mode === "practice" || remainingHumans === 0) {
               this.resetTableState(state, "cash", "已離座，牌桌已重置等待新玩家！");
+            } else {
+              this.evaluateReadyCountdown(state);
             }
           } else {
             seat.pendingLeave = true;
@@ -496,11 +566,11 @@ export class PokerRoom extends DurableObject<Env> {
         if (state.street !== "waiting" && state.street !== "showdown") {
           throw new Error("牌局尚在進行中");
         }
-        await this.processPendingLeaves();
-        const started = startNewHand(state);
-        if (!started) {
-          throw new Error("至少需要 2 位有籌碼的玩家才能開局");
-        }
+        const seat = state.seats.find((s) => s?.userId === userId);
+        if (!seat) throw new Error("你尚未入座");
+        if (seat.stack <= 0) throw new Error("籌碼不足，請先補充籌碼");
+        seat.ready = true;
+        this.evaluateReadyCountdown(state);
       } else if (msg.type === "action") {
         applyPlayerAction(state, userId, msg.action, msg.amount);
         if (state.street === "showdown") {
@@ -540,6 +610,7 @@ export class PokerRoom extends DurableObject<Env> {
         seat.disconnectedAt = Date.now();
         this.saveState();
         this.broadcastState();
+        await this.scheduleAlarm();
       }
     }
   }
@@ -574,33 +645,38 @@ export class PokerRoom extends DurableObject<Env> {
         this.syncCashEscrow(state);
         await this.processPendingLeaves();
       }
-    } else if (reason === "next_hand") {
-      if (state.street === "showdown") {
+    } else if (reason === "countdown") {
+      if (state.street === "waiting" || state.street === "showdown") {
         await this.processPendingLeaves();
-
-        // Auto cash-out disconnected players sitting at table > 90s between hands
-        const now = Date.now();
-        for (let i = 0; i < state.seats.length; i++) {
-          const s = state.seats[i];
-          if (
-            s &&
-            !s.isBot &&
-            !s.connected &&
-            s.disconnectedAt &&
-            now - s.disconnectedAt > 90_000
-          ) {
-            await this.cashOutSeat(i);
-          }
-        }
-
-        const remainingHumans = state.seats.filter((s) => s !== null && !s.isBot).length;
-        if (remainingHumans === 0) {
-          this.resetTableState(state, "cash", "所有玩家已離開，牌桌已重置等待開局！");
-        } else if (countSeatedPlayers(state) >= 2) {
+        const eligible = state.seats.filter(
+          (s): s is NonNullable<typeof s> => s !== null && s.stack > 0 && !s.pendingLeave
+        );
+        if (eligible.length >= 2 && eligible.every((s) => s.ready)) {
           startNewHand(state);
         } else {
-          state.street = "waiting";
+          state.countdownType = null;
+          state.countdownDeadline = null;
         }
+      }
+    } else if (reason === "cleanup") {
+      const now = Date.now();
+      for (let i = 0; i < state.seats.length; i++) {
+        const s = state.seats[i];
+        if (
+          s &&
+          !s.isBot &&
+          !s.connected &&
+          s.disconnectedAt &&
+          now - s.disconnectedAt >= 89_000
+        ) {
+          await this.cashOutSeat(i);
+        }
+      }
+      const remainingHumans = state.seats.filter((s) => s !== null && !s.isBot).length;
+      if (remainingHumans === 0) {
+        this.resetTableState(state, "cash", "所有玩家已離開，牌桌已重置等待開局！");
+      } else {
+        this.evaluateReadyCountdown(state);
       }
     }
 

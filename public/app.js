@@ -135,22 +135,47 @@
     const mainEl = $("status-main");
     const subEl = $("status-sub");
     const isSeated = state.mySeatIndex !== null;
+    const mySeat = isSeated ? state.seats[state.mySeatIndex] : null;
 
     banner.classList.remove("my-turn");
 
-    if (state.street === "waiting") {
-      const count = state.seats.filter((s) => s !== null && s.stack > 0).length;
-      mainEl.textContent =
-        count < 2
-          ? "⏳ 等待玩家入座中（至少需要 2 位玩家即可開局）"
-          : "✅ 玩家已就緒，隨時可以開始發牌！";
-      subEl.textContent = state.lastEventText || "觀戰者可點擊下方「我要入座」加入牌桌";
-      return;
-    }
+    if (state.street === "waiting" || state.street === "showdown") {
+      const eligible = state.seats.filter((s) => s !== null && s.stack > 0);
+      const readyCount = eligible.filter((s) => s.ready).length;
+      const total = eligible.length;
 
-    if (state.street === "showdown") {
-      mainEl.textContent = "🏁 本手結算完成！5 秒後將自動開始下一手";
-      subEl.textContent = state.lastEventText || "可點擊「離座結算」或「即時中止練習」";
+      if (state.countdownDeadline) {
+        const sec = Math.max(0, Math.ceil((state.countdownDeadline - Date.now()) / 1000));
+        banner.classList.add("my-turn");
+        mainEl.textContent =
+          state.countdownType === "start"
+            ? `🚀 全員已準備！${sec} 秒後自動發牌開局...`
+            : `🚀 全員已確認結果！${sec} 秒後自動開始下一手...`;
+        subEl.textContent = `已就緒 ${readyCount}/${total} 位玩家`;
+        return;
+      }
+
+      if (state.street === "waiting") {
+        if (total < 2) {
+          mainEl.textContent = `⏳ 等待玩家入座中（目前 ${total}/2 人，需滿 2 人開局）`;
+        } else if (mySeat && mySeat.stack > 0 && !mySeat.ready) {
+          banner.classList.add("my-turn");
+          mainEl.textContent = `📣 請點擊場中間「準備開局」按鈕！（已準備 ${readyCount}/${total}）`;
+        } else {
+          mainEl.textContent = `⏳ 正在等待其他玩家按下「準備開局」（已準備 ${readyCount}/${total}）`;
+        }
+        subEl.textContent = state.lastEventText || "全員準備後將倒數 10 秒自動開始";
+        return;
+      }
+
+      // Showdown waiting for all players to confirm
+      if (mySeat && mySeat.stack > 0 && !mySeat.ready) {
+        banner.classList.add("my-turn");
+        mainEl.textContent = `🏁 本手結束！請查看牌型並點擊場中間「確認繼續」（${readyCount}/${total}）`;
+      } else {
+        mainEl.textContent = `⏳ 已確認結果！等待其他玩家確認繼續（${readyCount}/${total}）`;
+      }
+      subEl.textContent = state.lastEventText || "全員確認後 5 秒將開始下一手";
       return;
     }
 
@@ -177,6 +202,78 @@
       : `目前階段：${STREET_NAMES[state.street] || state.street}`;
   }
 
+  function renderCenterReadyBox(state) {
+    const box = $("ready-box");
+    if (state.street !== "waiting" && state.street !== "showdown") {
+      box.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+
+    const eligible = state.seats.filter((s) => s !== null && s.stack > 0);
+    const readyCount = eligible.filter((s) => s.ready).length;
+    const total = eligible.length;
+    const isSeated = state.mySeatIndex !== null;
+    const mySeat = isSeated ? state.seats[state.mySeatIndex] : null;
+
+    if (total === 0) {
+      box.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+
+    box.classList.remove("hidden");
+
+    if (state.countdownDeadline) {
+      const sec = Math.max(0, Math.ceil((state.countdownDeadline - Date.now()) / 1000));
+      const label = state.countdownType === "start" ? "後自動發牌" : "後開始下一手";
+      const cancelBtn =
+        mySeat && mySeat.stack > 0
+          ? `<button id="btn-cancel-ready" class="btn-unready-sm">暫停倒數</button>`
+          : "";
+      box.innerHTML = `
+        <div class="ready-countdown-pill">
+          <span>🚀 全員就緒！</span>
+          <span class="countdown-num">${sec}</span>
+          <span>秒${label}</span>
+          ${cancelBtn}
+        </div>`;
+      if ($("btn-cancel-ready")) {
+        $("btn-cancel-ready").onclick = () => send({ type: "set_ready", ready: false });
+      }
+      return;
+    }
+
+    if (mySeat) {
+      if (mySeat.stack <= 0) {
+        box.innerHTML = `<div class="ready-wait-pill">💰 籌碼不足，請先點擊下方補充或重領籌碼</div>`;
+        return;
+      }
+      if (!mySeat.ready) {
+        const btnText =
+          state.street === "showdown"
+            ? `✅ 確認結果，準備下一手 (${readyCount}/${total})`
+            : `✅ 點擊準備開局 (${readyCount}/${total})`;
+        box.innerHTML = `<button id="btn-hero-ready" class="btn-ready-hero">${btnText}</button>`;
+        $("btn-hero-ready").onclick = () => {
+          playTone(740, 0.08);
+          send({ type: "set_ready", ready: true });
+        };
+      } else {
+        box.innerHTML = `
+          <div class="ready-wait-pill">
+            <span>⏳ 你已準備，等待其他玩家 (${readyCount}/${total})</span>
+            <button id="btn-hero-unready" class="btn-unready-sm">取消準備</button>
+          </div>`;
+        $("btn-hero-unready").onclick = () => send({ type: "set_ready", ready: false });
+      }
+      return;
+    }
+
+    // Spectator view
+    box.innerHTML = `<div class="ready-wait-pill">👀 目前準備進度：${readyCount}/${total} 位玩家已準備</div>`;
+  }
+
   function renderStreetSteps(street) {
     const idx = STREET_ORDER.indexOf(street);
     document.querySelectorAll("#street-steps span").forEach((el) => {
@@ -199,6 +296,7 @@
 
     renderStreetSteps(state.street);
     updateStatusBanner(state);
+    renderCenterReadyBox(state);
 
     // Logs
     $("logs-list").innerHTML = state.logs
@@ -261,8 +359,8 @@
       }
     }
 
-    // Vera quote
-    if (state.veraQuote && isPractice) {
+    // Vera quote (hide during showdown winner banner so ready box stays spacious)
+    if (state.veraQuote && isPractice && !isShowdownWithWinner) {
       $("vera-bubble").textContent = `薇拉：「${state.veraQuote}」`;
       $("vera-bubble").classList.remove("hidden");
     } else {
@@ -316,7 +414,15 @@
       const avatarSrc = p.isBot ? "/vera-avatar.jpg" : p.photoUrl;
 
       let actionTagHtml = "";
-      if (p.lastActionText) {
+      if (state.street === "waiting" || state.street === "showdown") {
+        if (p.stack > 0) {
+          actionTagHtml = p.ready
+            ? `<span class="action-tag act-call">✅ 已準備</span>`
+            : `<span class="action-tag act-fold">⏳ 未準備</span>`;
+        } else {
+          actionTagHtml = `<span class="action-tag act-fold">待補碼</span>`;
+        }
+      } else if (p.lastActionText) {
         let actCls = "act-blind";
         if (p.lastActionText.includes("All-in")) actCls = "act-allin";
         else if (p.lastActionText.includes("加注") || p.lastActionText.includes("下注")) actCls = "act-raise";
@@ -477,10 +583,9 @@
     }
 
     $("panel-between").classList.remove("hidden");
-    const seatedCount = state.seats.filter((s) => s !== null && s.stack > 0).length;
     const isBetween = state.street === "waiting" || state.street === "showdown";
 
-    $("btn-start-hand").classList.toggle("hidden", !(isBetween && seatedCount >= 2));
+    $("btn-start-hand").classList.add("hidden");
     $("btn-rebuy").classList.toggle(
       "hidden",
       !(isBetween && !isPractice && mySeat && mySeat.stack < state.config.maxBuyIn)
@@ -618,6 +723,14 @@
   setInterval(() => {
     if (latestState) {
       updateStatusBanner(latestState);
+      if (latestState.countdownDeadline) {
+        const numEl = document.querySelector(".countdown-num");
+        if (numEl) {
+          numEl.textContent = String(
+            Math.max(0, Math.ceil((latestState.countdownDeadline - Date.now()) / 1000))
+          );
+        }
+      }
       if (latestState.actionSeat !== null && latestState.turnDeadline) {
         const fill = document.querySelector(".seat-pod.active-turn .timer-fill");
         if (fill) {

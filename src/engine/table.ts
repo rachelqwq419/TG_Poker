@@ -45,6 +45,8 @@ export function createTableState(
     logs: ["牌桌已建立，等待玩家入座！"],
     veraQuote: null,
     lastEventText: "牌桌已建立，等待玩家入座！",
+    countdownType: null,
+    countdownDeadline: null,
   };
 }
 
@@ -124,6 +126,7 @@ export function seatPlayer(
     disconnectedAt: null,
     sittingOut: inActiveHand,
     pendingLeave: false,
+    ready: Boolean(params.isBot),
   };
 
   state.seats[idx] = seat;
@@ -195,6 +198,8 @@ export function startNewHand(state: TableState, nowMs = Date.now()): boolean {
   state.communityCards = [];
   state.winners = [];
   state.veraQuote = null;
+  state.countdownType = null;
+  state.countdownDeadline = null;
   state.pot = 0;
   state.currentBet = 0;
   state.minRaiseIncrement = state.config.bigBlind;
@@ -208,6 +213,7 @@ export function startNewHand(state: TableState, nowMs = Date.now()): boolean {
     s.folded = s.sittingOut || s.stack <= 0;
     s.allIn = false;
     s.actedThisStreet = false;
+    s.ready = s.isBot;
     s.lastActionText = undefined;
   }
 
@@ -560,6 +566,7 @@ export function toPublicView(
       allIn: s.allIn,
       connected: s.connected,
       sittingOut: s.sittingOut,
+      ready: s.ready,
       lastActionText: s.lastActionText,
     };
   });
@@ -600,6 +607,8 @@ export function toPublicView(
     logs: state.logs,
     veraQuote: state.veraQuote,
     lastEventText: state.lastEventText ?? null,
+    countdownType: state.countdownType ?? null,
+    countdownDeadline: state.countdownDeadline ?? null,
     myHandName,
     mySeatIndex,
   };

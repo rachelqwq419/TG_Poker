@@ -55,6 +55,7 @@ export interface PlayerSeat {
   disconnectedAt: number | null;
   sittingOut: boolean; // Waiting for next hand or leaving after hand
   pendingLeave: boolean;
+  ready: boolean;
   lastActionText?: string;
 }
 
@@ -92,6 +93,8 @@ export interface TableState {
   logs: string[];
   veraQuote: string | null;
   lastEventText?: string | null;
+  countdownType?: "start" | "next" | null;
+  countdownDeadline?: number | null;
 }
 
 export interface PublicPlayerView {
@@ -108,6 +111,7 @@ export interface PublicPlayerView {
   allIn: boolean;
   connected: boolean;
   sittingOut: boolean;
+  ready: boolean;
   lastActionText?: string;
 }
 
@@ -130,6 +134,8 @@ export interface PublicTableView {
   logs: string[];
   veraQuote: string | null;
   lastEventText: string | null;
+  countdownType: "start" | "next" | null;
+  countdownDeadline: number | null;
   myHandName: string | null;
   mySeatIndex: number | null;
 }

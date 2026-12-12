@@ -19,18 +19,20 @@
   let peekHidden = false;
   let lastTurnSeat = null;
   let lastFlashEvent = null;
+  let lastWinnerHand = null;
   let joinDrawerOpen = false;
 
   const $ = (id) => document.getElementById(id);
 
   const STREET_NAMES = {
     waiting: "等待開局",
-    preflop: "翻前輪 (Preflop)",
-    flop: "翻牌圈 (Flop)",
-    turn: "轉牌圈 (Turn)",
-    river: "河牌圈 (River)",
-    showdown: "攤牌結算 (Showdown)",
+    preflop: "翻前輪",
+    flop: "翻牌圈",
+    turn: "轉牌圈",
+    river: "河牌圈",
+    showdown: "攤牌結算",
   };
+  const STREET_ORDER = ["preflop", "flop", "turn", "river", "showdown"];
 
   // Audio feedback
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -63,17 +65,31 @@
     el._timer = setTimeout(() => el.classList.add("hidden"), 3200);
   }
 
-  function formatCard(card, mini = false, highlight = false) {
+  const SUIT_SVGS = {
+    s: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C9 7 4 10.5 4 14.5C4 17 6 19 8.5 19C9.9 19 11.1 18.3 11.8 17.2C11.6 19.1 10.7 20.8 9 22H15C13.3 20.8 12.4 19.1 12.2 17.2C12.9 18.3 14.1 19 15.5 19C18 19 20 17 20 14.5C20 10.5 15 7 12 2Z"/></svg>',
+    h: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35L10.55 20.03C5.4 15.36 2 12.28 2 8.5C2 5.42 4.42 3 7.5 3C9.24 3 10.91 3.81 12 5.09C13.09 3.81 14.76 3 16.5 3C19.58 3 22 5.42 22 8.5C22 12.28 18.6 15.36 13.45 20.04L12 21.35Z"/></svg>',
+    d: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L20 12L12 22L4 12L12 2Z"/></svg>',
+    c: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C9.8 3 8 4.8 8 7C8 8.3 8.6 9.4 9.6 10.1C7.1 10.2 5 12.2 5 14.7C5 17.2 7 19.2 9.5 19.2C10.7 19.2 11.8 18.7 12.5 17.9C12.3 19.5 11.4 21 9.5 22H14.5C12.6 21 11.7 19.5 11.5 17.9C12.2 18.7 13.3 19.2 14.5 19.2C17 19.2 19 17.2 19 14.7C19 12.2 16.9 10.2 14.4 10.1C15.4 9.4 16 8.3 16 7C16 4.8 14.2 3 12 3Z"/></svg>',
+  };
+
+  function formatCard(card, variant = "board", highlight = false) {
+    const clsExtra = variant === "mini" ? "mini" : variant === "mine" ? "mine" : "";
     if (card === "hidden") {
-      return `<div class="card back ${mini ? "mini" : ""}"></div>`;
+      return `<div class="card back ${clsExtra}"></div>`;
     }
     const r = card[0] === "T" ? "10" : card[0];
-    const sMap = { s: "♠", h: "♥", d: "♦", c: "♣" };
-    const s = sMap[card[1]] || card[1];
+    const suitSvg = SUIT_SVGS[card[1]] || "";
     const isRed = card[1] === "h" || card[1] === "d";
-    return `<div class="card ${isRed ? "red" : ""} ${mini ? "mini" : ""} ${
-      highlight ? "highlight" : ""
-    }"><span>${r}</span><span>${s}</span></div>`;
+    const isCourt = ["J", "Q", "K", "A"].includes(r);
+    const centerHtml = isCourt
+      ? `<span class="c-court">${r}</span>${suitSvg}`
+      : suitSvg;
+    return `
+      <div class="card ${isRed ? "red" : ""} ${clsExtra} ${highlight ? "highlight" : ""}">
+        <div class="c-corner c-tl"><span>${r}</span>${suitSvg}</div>
+        <div class="c-center">${centerHtml}</div>
+        <div class="c-corner c-br"><span>${r}</span>${suitSvg}</div>
+      </div>`;
   }
 
   function send(payload) {
@@ -161,14 +177,27 @@
       : `目前階段：${STREET_NAMES[state.street] || state.street}`;
   }
 
+  function renderStreetSteps(street) {
+    const idx = STREET_ORDER.indexOf(street);
+    document.querySelectorAll("#street-steps span").forEach((el) => {
+      const s = el.dataset.step;
+      const sIdx = STREET_ORDER.indexOf(s);
+      el.classList.remove("active", "done");
+      if (idx >= 0) {
+        if (sIdx === idx) el.classList.add("active");
+        else if (sIdx < idx) el.classList.add("done");
+      }
+    });
+  }
+
   function render(state) {
     const isPractice = state.config.mode === "practice";
     $("mode-badge").textContent = isPractice ? "🤖 薇拉練習場 (免費)" : "真錢對戰";
     $("mode-badge").className = `badge ${isPractice ? "badge-practice" : "badge-cash"}`;
     $("blinds-badge").textContent = `盲注 ${state.config.smallBlind}/${state.config.bigBlind}`;
-    $("street-pill").textContent = STREET_NAMES[state.street] || state.street;
-    $("pot-display").textContent = `總底池 ${state.pot}`;
+    $("pot-display").innerHTML = `🪙 總底池 <strong>${state.pot}</strong>`;
 
+    renderStreetSteps(state.street);
     updateStatusBanner(state);
 
     // Logs
@@ -183,10 +212,17 @@
       for (const c of w.bestFive || []) winningCards.add(c);
     }
 
-    // Community cards
-    $("community-cards").innerHTML = (state.communityCards || [])
-      .map((c) => formatCard(c, false, winningCards.has(c)))
-      .join("");
+    // Community cards (always render 5 slots for clean visual structure)
+    const comm = state.communityCards || [];
+    let commHtml = "";
+    for (let i = 0; i < 5; i++) {
+      if (comm[i]) {
+        commHtml += formatCard(comm[i], "board", winningCards.has(comm[i]));
+      } else {
+        commHtml += `<div class="card-slot"></div>`;
+      }
+    }
+    $("community-cards").innerHTML = commHtml;
 
     // Center flash for latest action
     if (state.lastEventText && state.lastEventText !== lastFlashEvent) {
@@ -209,12 +245,21 @@
       $("vera-bubble").classList.add("hidden");
     }
 
-    // Winner banner
+    // Winner banner + confetti celebration
     if (state.street === "showdown" && state.winners?.length) {
       $("winner-banner").innerHTML = state.winners
         .map((w) => `🏆 ${escapeHtml(w.name)} +${w.amount}（${escapeHtml(w.handName)}）`)
         .join("<br/>");
       $("winner-banner").classList.remove("hidden");
+
+      const iWon = state.winners.some((w) => w.userId === uid);
+      if (iWon && lastWinnerHand !== state.handNumber) {
+        lastWinnerHand = state.handNumber;
+        playTone(880, 0.25, "triangle");
+        if (typeof window.confetti === "function") {
+          window.confetti({ particleCount: 70, spread: 65, origin: { y: 0.6 } });
+        }
+      }
     } else {
       $("winner-banner").classList.add("hidden");
     }
@@ -228,7 +273,7 @@
       const visualPos = (i - baseSeat + maxSeats) % maxSeats;
       const p = state.seats[i];
       if (!p) {
-        seatsHtml += `<div class="seat-pod empty pos-${visualPos}">空位 ${i + 1}</div>`;
+        seatsHtml += `<div class="seat-pod empty pos-${visualPos}">＋ 空位 ${i + 1}</div>`;
         continue;
       }
 
@@ -242,8 +287,9 @@
         if (state.bbSeat === i) roles.push(`<span class="role-chip role-BB">BB</span>`);
       }
 
+      const cardVariant = isMe ? "mine" : "mini";
       const cardsHtml = (p.holeCards || [])
-        .map((c) => formatCard(isMe && peekHidden ? "hidden" : c, true, winningCards.has(c)))
+        .map((c) => formatCard(isMe && peekHidden ? "hidden" : c, cardVariant, winningCards.has(c)))
         .join("");
 
       const avatarSrc = p.isBot ? "/vera-avatar.jpg" : p.photoUrl;
@@ -267,19 +313,19 @@
       }
 
       seatsHtml += `
-        <div class="seat-pod pos-${visualPos} ${isTurn ? "active-turn" : ""} ${
-        p.folded ? "folded" : ""
-      }" ${isMe ? 'id="my-seat-pod"' : ""}>
+        <div class="seat-pod pos-${visualPos} ${isMe ? "is-me" : ""} ${
+        isTurn ? "active-turn" : ""
+      } ${p.folded ? "folded" : ""}" ${isMe ? 'id="my-seat-pod"' : ""}>
           <div class="seat-top">
             <img class="avatar" src="${avatarSrc}" alt="" />
             <div class="seat-meta">
               <div class="seat-name">${escapeHtml(p.name)}${isMe ? " (你)" : ""}</div>
-              <div class="seat-stack">${p.stack}</div>
+              <div class="seat-stack">🪙 ${p.stack}</div>
             </div>
           </div>
           <div class="seat-badges">
             ${roles.join("")}
-            ${p.betThisStreet > 0 ? `<span class="bet-chip">${p.betThisStreet}</span>` : ""}
+            ${p.betThisStreet > 0 ? `<span class="bet-chip">注 ${p.betThisStreet}</span>` : ""}
             ${actionTagHtml}
           </div>
           <div class="seat-cards">${cardsHtml}</div>
@@ -296,7 +342,6 @@
       };
     }
 
-    // Sound alert when it becomes my turn
     if (
       state.actionSeat !== null &&
       state.actionSeat === state.mySeatIndex &&
@@ -337,7 +382,7 @@
 
     if (state.myHandName) {
       $("my-hand-bar").classList.remove("hidden");
-      $("my-hand-text").textContent = `你的目前牌型：${state.myHandName}`;
+      $("my-hand-text").textContent = state.myHandName;
     }
 
     const mySeat = state.seats[state.mySeatIndex];
@@ -375,7 +420,6 @@
       return;
     }
 
-    // Seated, waiting or between hands
     $("panel-between").classList.remove("hidden");
     const seatedCount = state.seats.filter((s) => s !== null && s.stack > 0).length;
     const isBetween = state.street === "waiting" || state.street === "showdown";
@@ -398,7 +442,6 @@
       .replace(/"/g, "&quot;");
   }
 
-  // Spectator drawer toggles
   $("btn-toggle-join").onclick = () => {
     joinDrawerOpen = !joinDrawerOpen;
     if (latestState) renderControls(latestState);
@@ -408,7 +451,6 @@
     if (latestState) renderControls(latestState);
   };
 
-  // Modals (Rules & Hand Rankings)
   $("btn-rules").onclick = () => $("modal-rules").classList.remove("hidden");
   $("btn-hands").onclick = () => $("modal-hands").classList.remove("hidden");
   document.querySelectorAll(".modal-close").forEach((btn) => {
@@ -420,7 +462,6 @@
     };
   });
 
-  // Event listeners
   $("buyin-slider").oninput = (e) => {
     $("buyin-val").textContent = e.target.value;
   };
@@ -518,7 +559,6 @@
   $("btn-logs").onclick = () => $("logs-drawer").classList.toggle("hidden");
   $("btn-close-logs").onclick = () => $("logs-drawer").classList.add("hidden");
 
-  // Periodic timer & status countdown refresh
   setInterval(() => {
     if (latestState) {
       updateStatusBanner(latestState);

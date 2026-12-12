@@ -5,10 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>薇拉的德州撲克 Texas Hold'em</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&family=Plus+Jakarta+Sans:wght@600;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <div id="app">
+    <!-- 頂部導覽列 -->
     <header class="topbar">
       <div class="topbar-left">
         <span id="mode-badge" class="badge badge-cash">真錢對戰</span>
@@ -22,12 +27,6 @@
         <button id="btn-logs" class="icon-btn" title="牌局紀錄">📜</button>
       </div>
     </header>
-
-    <!-- 即時狀態與等待提示列 -->
-    <div id="status-banner" class="status-banner">
-      <div id="status-main" class="status-main">🔄 正在連線至牌桌...</div>
-      <div id="status-sub" class="status-sub">請稍候</div>
-    </div>
 
     <div id="toast" class="toast hidden"></div>
 
@@ -134,36 +133,62 @@
       </div>
     </div>
 
+    <!-- 主牌桌舞台 -->
     <main class="table-stage">
+      <!-- 黃色行動提示條：置於牌桌正中上方 -->
+      <div id="status-banner" class="status-banner">
+        <div id="status-main" class="status-main">🔄 正在連線至牌桌...</div>
+        <div id="status-sub" class="status-sub">請稍候</div>
+      </div>
+
       <div class="poker-table">
-        <div class="table-felt">
-          <div class="table-center-top">
-            <span id="street-pill" class="street-pill">等待開局</span>
-            <span id="pot-display" class="pot-pill">總底池 0</span>
+        <div class="table-rail">
+          <div class="table-felt">
+            <div class="felt-watermark">VERA HOLD'EM • 0% RAKE</div>
+
+            <!-- 階段進度條 + 總底池 -->
+            <div class="table-hud">
+              <div id="street-steps" class="street-steps">
+                <span data-step="preflop">翻前</span>
+                <span data-step="flop">翻牌</span>
+                <span data-step="turn">轉牌</span>
+                <span data-step="river">河牌</span>
+                <span data-step="showdown">攤牌</span>
+              </div>
+              <div id="pot-display" class="pot-pill">🪙 總底池 <strong>0</strong></div>
+            </div>
+
+            <!-- 5 格公共牌區 -->
+            <div id="community-cards" class="community-cards"></div>
+
+            <!-- 中央動態事件 & 薇拉台詞 & 贏家慶祝 -->
+            <div class="center-feedback">
+              <div id="center-flash" class="center-flash hidden"></div>
+              <div id="vera-bubble" class="vera-bubble hidden"></div>
+              <div id="winner-banner" class="winner-banner hidden"></div>
+            </div>
           </div>
-
-          <div id="community-cards" class="community-cards"></div>
-
-          <div id="center-flash" class="center-flash hidden"></div>
-          <div id="vera-bubble" class="vera-bubble hidden"></div>
-          <div id="winner-banner" class="winner-banner hidden"></div>
         </div>
 
+        <!-- 6 人座位圖層 -->
         <div id="seats-layer" class="seats-layer"></div>
       </div>
     </main>
 
+    <!-- 底部操作控制區 -->
     <footer id="controls" class="controls">
-      <!-- 目前自己牌型提示 -->
       <div id="my-hand-bar" class="my-hand-bar hidden">
-        <span id="my-hand-text">目前牌型：--</span>
-        <span class="peek-hint">（點擊自己頭像可遮蔽/顯示底牌）</span>
+        <div class="my-hand-left">
+          <span class="hand-label">你的目前牌型</span>
+          <span id="my-hand-text" class="hand-value">--</span>
+        </div>
+        <span class="peek-hint">點擊自己頭像可遮蔽／顯示底牌</span>
       </div>
 
-      <!-- 觀戰中 / 未入座控制區 -->
+      <!-- 觀戰模式 / 未入座 -->
       <div id="panel-spectate" class="panel hidden">
         <div class="spectate-bar">
-          <span>👀 目前為<strong>觀戰模式</strong>，可隨時觀看牌局或選擇入座</span>
+          <span>👀 目前為 <strong>觀戰模式</strong>，可即時觀看牌局或隨時上桌</span>
           <button id="btn-toggle-join" class="btn btn-gold btn-compact">🪑 我要入座 / 練習</button>
         </div>
 
@@ -186,7 +211,7 @@
         </div>
       </div>
 
-      <!-- 已入座：非自己回合 / 局間控制區 -->
+      <!-- 已入座：局間／等待他人時 -->
       <div id="panel-between" class="panel hidden">
         <div class="btn-row">
           <button id="btn-start-hand" class="btn btn-green hidden">▶ 開始下一手</button>
@@ -197,14 +222,14 @@
         </div>
       </div>
 
-      <!-- 輪到自己行動：下注控制區 -->
+      <!-- 輪到自己行動 -->
       <div id="panel-action" class="panel hidden">
         <div class="raise-box">
           <div class="quick-bets">
             <button class="pill-btn" data-quick="min">最小加注</button>
             <button class="pill-btn" data-quick="half">1/2 底池</button>
             <button class="pill-btn" data-quick="pot">1x 底池</button>
-            <button class="pill-btn" data-quick="allin">All-in</button>
+            <button class="pill-btn pill-allin" data-quick="allin">All-in</button>
           </div>
           <div class="slider-row">
             <input id="raise-slider" type="range" min="2" max="200" step="1" value="4" />
